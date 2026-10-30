@@ -142,7 +142,15 @@ router.post('/', requireAuth, [
    The replacement lead follows the same rule POST /batch uses when it picks
    the first one: highest rating among the rows the feed would actually show.
    Drafts count as members for "how many are left" but can never be the lead,
-   which is why this reads through prismaWithDrafts and filters after. */
+   which is why this reads through prismaWithDrafts and filters after.
+
+   "Has a lead" is not the same question as "has a lead the feed can show",
+   and only the second one keeps the card on screen. A lead that was
+   unpublished, made private or hidden still carries the flag while being
+   filtered out of every feed query, so this demotes it and promotes
+   somebody visible rather than taking the flag's word for it. That also
+   makes the function self-healing over batches stranded before any of
+   this existed. */
 async function repairBatch(batchId) {
   const remaining = await prismaWithDrafts.review.findMany({
     where: { batchId },
@@ -160,15 +168,21 @@ async function repairBatch(batchId) {
     return;
   }
 
-  if (remaining.some(r => r.isBatchLead)) return;   // the lead stayed put
+  const showable = r => !r.isDraft && !r.hiddenFromFeed && r.visibility !== 'PRIVATE';
+  if (remaining.some(r => r.isBatchLead && showable(r))) return;  // still on screen
 
-  const lead = remaining.find(r =>
-    !r.isDraft && !r.hiddenFromFeed && r.visibility !== 'PRIVATE');
-  // No eligible lead means nothing in the batch was publishable anyway, so
-  // there is no card for the feed to show and nothing to repair.
-  if (lead) {
-    await prisma.review.update({ where: { id: lead.id }, data: { isBatchLead: true } });
+  const lead = remaining.find(showable);
+  // Nothing publishable left means there is no card for the feed to show,
+  // and moving the flag around between invisible rows changes nothing.
+  if (!lead) return;
+
+  // Strip the flag off any lead that can no longer carry it before handing
+  // it on, so the batch never has two.
+  const stale = remaining.filter(r => r.isBatchLead && r.id !== lead.id).map(r => r.id);
+  if (stale.length) {
+    await prisma.review.updateMany({ where: { id: { in: stale } }, data: { isBatchLead: false } });
   }
+  await prisma.review.update({ where: { id: lead.id }, data: { isBatchLead: true } });
 }
 
 // Write one review. Shared by POST / and POST /batch so the two cannot drift
@@ -306,8 +320,21 @@ async function saveReview({ user, body, batchId = null, isBatchLead = false, not
          a change nobody can see. The split is deferred to whichever save
          publishes it, which comes back through here with saveAsDraft
          false and does the work then. */
-      const leftBatch = (!batchId && existing.batchId && !saveAsDraft)
-        ? existing.batchId : null;
+      const oldBatchId = existing.batchId;
+      const leftBatch = (!batchId && oldBatchId && !saveAsDraft) ? oldBatchId : null;
+
+      /* A lead can also stop being showable without going anywhere. The feed
+         drops drafts, PRIVATE and hiddenFromFeed rows, and selects a batch
+         only through its lead — so unpublishing the lead, or making it
+         private, or hiding it, removes the one row that was holding the
+         group up and the other members go dark with it. Dropping the flag
+         here lets repairBatch hand it to somebody still visible.
+
+         Only reachable on a save that keeps the row in the batch: a
+         published single save has already left via leftBatch above. */
+      const stillShowable = !saveAsDraft && !hiddenFromFeed && vis !== 'PRIVATE';
+      const leadWentDark = !leftBatch && !batchId && oldBatchId
+        && existing.isBatchLead && !stillShowable;
       review = await prisma.review.update({
         where: { id: existing.id },
         data: {
@@ -336,12 +363,25 @@ async function saveReview({ user, body, batchId = null, isBatchLead = false, not
           // behind it gets repaired, and a draft save touches neither.
           ...(batchId ? { batchId, isBatchLead }
              : leftBatch ? { batchId: null, isBatchLead: false }
+             : leadWentDark ? { isBatchLead: false }
              : {}),
         },
         include: reviewInclude,
       });
-      // After the row is out, not before — repairBatch counts what is left.
-      if (leftBatch) await repairBatch(leftBatch);
+
+      /* Repair whatever this save left behind, after the row is written
+         rather than before — repairBatch counts what is actually left.
+         Three ways a batch can be stranded, all the same failure: its only
+         selectable row is gone and the members go with it.
+
+           - the row left the batch (leftBatch)
+           - the row stayed but its lead flag just came off (leadWentDark)
+           - a batch save moved the row into a DIFFERENT batch, which takes
+             it out of the old one exactly as leaving does */
+      const movedBatches = batchId && oldBatchId && batchId !== oldBatchId;
+      const strandedBatch = leftBatch
+        || ((leadWentDark || movedBatches) ? oldBatchId : null);
+      if (strandedBatch) await repairBatch(strandedBatch);
       // Publishing a draft is the moment friends should hear about it — the
       // create branch below never fired for this review, because it already
       // existed as a draft.
