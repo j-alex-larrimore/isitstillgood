@@ -127,6 +127,50 @@ router.post('/', requireAuth, [
   } catch (err) { next(err); }
 });
 
+/* Put a batch back in order after one of its reviews has left it.
+
+   Two things can go wrong when a member is pulled out:
+
+     - it was the lead, and the feed only ever selects batchId-null or
+       isBatchLead rows. A batch with no lead is invisible — pulling one
+       title out would silently take the other eight with it.
+     - one member is left, and a batch of one is just a review. It would
+       still render (the feed only draws the group when siblings exist),
+       but it would keep a batchId that means nothing and would re-absorb
+       nothing, so dissolve it rather than leave the dangling id.
+
+   The replacement lead follows the same rule POST /batch uses when it picks
+   the first one: highest rating among the rows the feed would actually show.
+   Drafts count as members for "how many are left" but can never be the lead,
+   which is why this reads through prismaWithDrafts and filters after. */
+async function repairBatch(batchId) {
+  const remaining = await prismaWithDrafts.review.findMany({
+    where: { batchId },
+    select: { id: true, rating: true, isBatchLead: true, isDraft: true,
+              hiddenFromFeed: true, visibility: true },
+    orderBy: { rating: 'desc' },
+  });
+  if (!remaining.length) return;
+
+  if (remaining.length === 1) {
+    await prisma.review.update({
+      where: { id: remaining[0].id },
+      data: { batchId: null, isBatchLead: false },
+    });
+    return;
+  }
+
+  if (remaining.some(r => r.isBatchLead)) return;   // the lead stayed put
+
+  const lead = remaining.find(r =>
+    !r.isDraft && !r.hiddenFromFeed && r.visibility !== 'PRIVATE');
+  // No eligible lead means nothing in the batch was publishable anyway, so
+  // there is no card for the feed to show and nothing to repair.
+  if (lead) {
+    await prisma.review.update({ where: { id: lead.id }, data: { isBatchLead: true } });
+  }
+}
+
 // Write one review. Shared by POST / and POST /batch so the two cannot drift
 // — everything below (first-review credit, the book-series cluster lookup,
 // draft handling, revisit detection) is the kind of logic that goes subtly
@@ -244,6 +288,17 @@ async function saveReview({ user, body, batchId = null, isBatchLead = false, not
       // Only mark as revisit if the rating actually changed
       const newRating = parseInt(rating);
       const ratingChanged = newRating !== existing.rating;
+      /* Reviewing one title on its own takes it out of whatever batch it was
+         saved in. A batch is a record of one action — "they rated twenty
+         things in a go" — and going back to a single title later is a
+         different action that deserves its own row.
+
+         Before this, the feed sorted on the lead's updatedAt and the edit
+         only touched the member's, so revising a batched review moved it
+         nowhere: it stayed folded inside a card parked at the batch's
+         original date, which is how a Toy Story 3 edit ended up a dozen rows
+         down from reviews two weeks older than it. */
+      const leftBatch = (!batchId && existing.batchId) ? existing.batchId : null;
       review = await prisma.review.update({
         where: { id: existing.id },
         data: {
@@ -267,10 +322,13 @@ async function saveReview({ user, body, batchId = null, isBatchLead = false, not
           // Re-rating something inside a batch moves it into that batch, so
           // the feed shows it under the save that changed it rather than
           // leaving a stale separate card from whenever it was first rated.
-          ...(batchId ? { batchId, isBatchLead } : {}),
+          // Saving it on its own does the reverse and pulls it back out.
+          ...(batchId ? { batchId, isBatchLead } : { batchId: null, isBatchLead: false }),
         },
         include: reviewInclude,
       });
+      // After the row is out, not before — repairBatch counts what is left.
+      if (leftBatch) await repairBatch(leftBatch);
       // Publishing a draft is the moment friends should hear about it — the
       // create branch below never fired for this review, because it already
       // existed as a draft.
@@ -315,10 +373,13 @@ async function saveReview({ user, body, batchId = null, isBatchLead = false, not
             reviewText, spoilerText, visibility: vis, verdict,
             isDraft: saveAsDraft, hiddenFromFeed, hiddenFromProfile,
             ...(dateWasSubmitted ? { dateConsumed: consumed } : {}),
-            ...(batchId ? { batchId, isBatchLead } : {}),
+            // Same rule as the edit branch above: a single save takes the
+            // row out of any batch the request that beat us put it in.
+            ...(batchId ? { batchId, isBatchLead } : { batchId: null, isBatchLead: false }),
           },
           include: reviewInclude,
         });
+        if (!batchId && winner.batchId) await repairBatch(winner.batchId);
         // The other request already announced it; saying so twice is the
         // thing this whole path exists to avoid.
         return { review, created: false, feedEligible: !saveAsDraft && !hiddenFromFeed && vis !== 'PRIVATE' };
