@@ -297,8 +297,17 @@ async function saveReview({ user, body, batchId = null, isBatchLead = false, not
          only touched the member's, so revising a batched review moved it
          nowhere: it stayed folded inside a card parked at the batch's
          original date, which is how a Toy Story 3 edit ended up a dozen rows
-         down from reviews two weeks older than it. */
-      const leftBatch = (!batchId && existing.batchId) ? existing.batchId : null;
+         down from reviews two weeks older than it.
+
+         Saving it as a draft does NOT take it out. A draft is absent from
+         the feed, so there would be no new card to show for it and no
+         reason to reshuffle the batch it left — promoting a new lead, or
+         dissolving the group down to its last member — on the strength of
+         a change nobody can see. The split is deferred to whichever save
+         publishes it, which comes back through here with saveAsDraft
+         false and does the work then. */
+      const leftBatch = (!batchId && existing.batchId && !saveAsDraft)
+        ? existing.batchId : null;
       review = await prisma.review.update({
         where: { id: existing.id },
         data: {
@@ -323,7 +332,11 @@ async function saveReview({ user, body, batchId = null, isBatchLead = false, not
           // the feed shows it under the save that changed it rather than
           // leaving a stale separate card from whenever it was first rated.
           // Saving it on its own does the reverse and pulls it back out.
-          ...(batchId ? { batchId, isBatchLead } : { batchId: null, isBatchLead: false }),
+          // Keyed off leftBatch so the row leaves exactly when the batch
+          // behind it gets repaired, and a draft save touches neither.
+          ...(batchId ? { batchId, isBatchLead }
+             : leftBatch ? { batchId: null, isBatchLead: false }
+             : {}),
         },
         include: reviewInclude,
       });
@@ -366,6 +379,8 @@ async function saveReview({ user, body, batchId = null, isBatchLead = false, not
           where: { userId: user.id, mediaItemId, seasonNumber: season },
         });
         if (!winner) throw e;
+        const wonFromBatch = (!batchId && winner.batchId && !saveAsDraft)
+          ? winner.batchId : null;
         review = await prisma.review.update({
           where: { id: winner.id },
           data: {
@@ -373,13 +388,16 @@ async function saveReview({ user, body, batchId = null, isBatchLead = false, not
             reviewText, spoilerText, visibility: vis, verdict,
             isDraft: saveAsDraft, hiddenFromFeed, hiddenFromProfile,
             ...(dateWasSubmitted ? { dateConsumed: consumed } : {}),
-            // Same rule as the edit branch above: a single save takes the
-            // row out of any batch the request that beat us put it in.
-            ...(batchId ? { batchId, isBatchLead } : { batchId: null, isBatchLead: false }),
+            // Same rule as the edit branch above: a published single save
+            // takes the row out of any batch the request that beat us put
+            // it in, a draft leaves it where it is.
+            ...(batchId ? { batchId, isBatchLead }
+               : wonFromBatch ? { batchId: null, isBatchLead: false }
+               : {}),
           },
           include: reviewInclude,
         });
-        if (!batchId && winner.batchId) await repairBatch(winner.batchId);
+        if (wonFromBatch) await repairBatch(wonFromBatch);
         // The other request already announced it; saying so twice is the
         // thing this whole path exists to avoid.
         return { review, created: false, feedEligible: !saveAsDraft && !hiddenFromFeed && vis !== 'PRIVATE' };
