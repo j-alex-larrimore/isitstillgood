@@ -1,0 +1,37 @@
+{
+  "_what": "Hand judgements that the automatic tier in scripts/tag-holidays.js cannot make. Keyed by holiday, entries as \"Title|Year\" (the year is documentation only — matching is on title).",
+
+  "_rule": "Tag it if the holiday is structural: the film is built on it and is the kind of thing someone picks for the occasion. Leave it if the holiday is incidental decoration. Wikipedia's lists are 'films SET AROUND x', which is much broader, so most of what they add is decoration.",
+
+  "keep": {
+    "_what": "Genuinely holiday films that the automatic tier misses because neither the title nor the TMDB synopsis names the holiday. Toy Story of Terror is the case that proves the tier is needed at all.",
+
+    "_action-subgenre": "Lethal Weapon, The Long Kiss Goodnight, Kiss Kiss Bang Bang and Batman Returns are kept to stay consistent with Die Hard and Gremlins, which the first pass tagged. Christmas-set action is an established December-viewing subgenre; that is the call this site has made, and it should be made the same way each time.",
+
+    "Christmas": [
+      "Happiest Season|2020",
+      "Single All the Way|2021",
+      "The Princess Switch: Switched Again|2020",
+      "Home Alone: The Holiday Heist|2012",
+      "Home Sweet Home Alone|2021",
+      "Godmothered|2020",
+      "Holiday in the Wild|2019",
+      "Kung Fu Panda Holiday|2010",
+      "Hogfather|2006",
+      "The Little Matchgirl|2006",
+      "Violent Night 2|2026",
+      "Family Switch|2023",
+      "Lethal Weapon|1987",
+      "Kiss Kiss Bang Bang|2005",
+      "The Long Kiss Goodnight|1996",
+      "Batman Returns|1992"
+    ]
+  },
+
+  "exclude": {
+    "_what": "The other direction: the synopsis names the holiday, so the automatic tier would take these, but they are dramas that happen to be set then rather than anything anyone picks for the occasion. Applied by the first pass (2026-11-04); listed here so a re-run does not undo that judgement.",
+
+    "Halloween": ["Ironweed|1987"],
+    "New Year": ["Radio Days|1987"]
+  }
+}

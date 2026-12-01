@@ -16,3 +16,6 @@ _*.out
 _*.err
 _*.json
 _*.html
+
+# Written by scripts/tag-holidays.js on every run
+scripts/holiday-tag-report.txt
