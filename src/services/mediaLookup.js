@@ -546,9 +546,12 @@ async function discoverNewGames({ sinceDate, untilDate, ratingCountFloor, hypesF
   const since = Math.floor(new Date(sinceDate).getTime() / 1000);
   const until = Math.floor(new Date(untilDate).getTime() / 1000);
 
+  // >= not >, so a floor of 5 means "five is enough". The exclusive form had
+  // a real cost: Worshippers of Cthulhu sat at exactly hypes 5 against a
+  // floor of 5 and was skipped, which is why it had to be added by hand.
   const filters = [`first_release_date >= ${since}`, `first_release_date <= ${until}`, 'game_type = 0'];
-  if (ratingCountFloor != null) filters.push(`rating_count > ${ratingCountFloor}`);
-  if (hypesFloor != null) filters.push(`hypes > ${hypesFloor}`);
+  if (ratingCountFloor != null) filters.push(`rating_count >= ${ratingCountFloor}`);
+  if (hypesFloor != null) filters.push(`hypes >= ${hypesFloor}`);
 
   const results = [];
   let offset = 0;
