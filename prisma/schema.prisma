@@ -215,8 +215,26 @@ model User {
   //                          toggle covers both halves of the exchange:
   //                          they're the same conversation, and wanting one
   //                          without the other isn't a real preference.
+  //   emailWeeklyDigest    — sendWeeklyDigestEmail, from
+  //                          scripts/send-weekly-digest.js (weekly cron).
   emailOnMessage       Boolean @default(true)
   emailOnFriendRequest Boolean @default(true)
+  emailWeeklyDigest    Boolean @default(true)
+
+  // Media types to leave OUT of the weekly digest's count. Stored as the
+  // muted set rather than the wanted set so that @default([]) means "count
+  // everything" — the same reason ignoredGenres below is an exclude list.
+  // An include list would have to be seeded with all four values for every
+  // new row, and any type added to MediaType later would silently default
+  // to off for everyone.
+  //
+  // Digest-scoped on purpose, hence the name. The other two emails have no
+  // media type to filter on: a message or a friend request isn't about a
+  // film. Muting all four is not the same as emailWeeklyDigest:false —
+  // that's "stop emailing me", this is "keep emailing me, but I don't care
+  // about games" — so the digest script treats an all-muted user as having
+  // nothing to report rather than as unsubscribed.
+  digestMutedTypes     MediaType[] @default([])
   isVerified      Boolean   @default(false)
   isAdmin         Boolean   @default(false)
   passwordHash    String?

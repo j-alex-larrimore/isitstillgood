@@ -55,7 +55,7 @@ router.post('/request/:userId', requireAuth, async (req, res, next) => {
   try {
     const target = await prisma.user.findUnique({
       where: { id: req.params.userId },
-      select: { id: true, email: true, displayName: true, emailOnFriendRequest: true },
+      select: { id: true, email: true, username: true, displayName: true, emailOnFriendRequest: true },
     });
     if (!target) return res.status(404).json({ error: 'User not found' });
 
@@ -107,6 +107,9 @@ router.post('/request/:userId', requireAuth, async (req, res, next) => {
       sendFriendRequestEmail({
         to: target.email,
         displayName: target.displayName,
+        // The recipient's own username — the opt-out link in the footer
+        // needs it to reach their preferences, not the sender's.
+        username: target.username,
         fromDisplayName: req.user.displayName,
         fromUsername: req.user.username,
       }).catch(console.error);
@@ -151,7 +154,7 @@ router.post('/accept/:friendshipId', requireAuth, async (req, res, next) => {
     // and the response has been sent.
     const initiator = await prisma.user.findUnique({
       where: { id: friendship.initiatorId },
-      select: { email: true, displayName: true, emailOnFriendRequest: true },
+      select: { email: true, username: true, displayName: true, emailOnFriendRequest: true },
     }).catch(() => null);
     if (!initiator) return;
 
@@ -171,6 +174,7 @@ router.post('/accept/:friendshipId', requireAuth, async (req, res, next) => {
       sendFriendAcceptedEmail({
         to: initiator.email,
         displayName: initiator.displayName,
+        username: initiator.username,
         friendDisplayName: req.user.displayName,
         friendUsername: req.user.username,
       }).catch(console.error);

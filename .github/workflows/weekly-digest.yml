@@ -1,0 +1,60 @@
+name: Weekly Friend Digest
+
+# Saturdays, 09:00 UTC. Separate from sync-new-releases.yml (Mondays) on
+# purpose: that workflow is slow (several full-catalogue sweeps) and a
+# failure in one of its steps must never be able to hold up or skip
+# somebody's email.
+#
+# Why Saturday: Sunday is the peak day for actually watching/reading/playing
+# in this site's own data (dateConsumed across ~1,000 hand-written reviews —
+# Sun 173 against a Thu low of 98), so a Saturday-morning send lands just
+# before the busiest consumption day with the whole weekend left to act on
+# it. Friday is the reasonable alternative, catching weekend plans slightly
+# earlier.
+#
+# The send day is a free choice: send-weekly-digest.js counts the seven days
+# ending at the run rather than a fixed Monday-to-Monday week, so changing
+# the cron below needs no matching change in the script. Keep the cadence at
+# exactly 7 days, though — that is what makes consecutive windows abut
+# instead of overlapping or leaving a gap.
+on:
+  schedule:
+    - cron: '0 9 * * 6'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Count and report only, send nothing'
+        type: boolean
+        default: true
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm ci
+
+      # RESEND_API_KEY is what makes this a real send: without it email.js
+      # logs each message to stdout instead (see its sendEmail), so a run
+      # missing the secret degrades to a dry run rather than failing. That
+      # is convenient but it is also silent, hence the explicit guard.
+      - name: Check the send key is present
+        if: ${{ github.event_name == 'schedule' || inputs.dry_run == false }}
+        run: |
+          if [ -z "${{ secrets.RESEND_API_KEY }}" ]; then
+            echo "RESEND_API_KEY is not set — this run would log emails instead of sending them."
+            exit 1
+          fi
+
+      - name: Send weekly digest
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_PUBLIC_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          CLIENT_URL: https://isitstillgood.com
+        run: node scripts/send-weekly-digest.js ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && '--dry-run' || '' }}

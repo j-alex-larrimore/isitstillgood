@@ -204,6 +204,7 @@ router.get('/:username', optionalAuth, async (req, res, next) => {
         bio: true, avatarUrl: true, avatarEmoji: true, profilePublic: true,
         createdAt: true, email: true, emailOnMessage: true,
         emailOnFriendRequest: true, canceledAt: true,
+        emailWeeklyDigest: true, digestMutedTypes: true,
         // Count total reviews for the stats section
         _count: { select: { reviews: true } },
       },
@@ -338,6 +339,8 @@ router.get('/:username', optionalAuth, async (req, res, next) => {
         email: isSelf ? target.email : undefined,
         emailOnMessage: isSelf ? target.emailOnMessage : undefined,
         emailOnFriendRequest: isSelf ? target.emailOnFriendRequest : undefined,
+        emailWeeklyDigest: isSelf ? target.emailWeeklyDigest : undefined,
+        digestMutedTypes: isSelf ? target.digestMutedTypes : undefined,
       },
       isSelf,
       reviews: reviewsForClient,
@@ -365,6 +368,13 @@ const FEED_AVATAR_ICONS = [
   '🔥', '⭐', '🌙', '☕', '🍕', '🚀', '👑', '💎',
 ];
 
+// The four MediaType values, as accepted in digestMutedTypes by PATCH
+// /me/settings below. Spelled out rather than imported from the generated
+// Prisma client: the validator needs a plain array to test membership
+// against, and this way a bad value is a 422 naming the allowed set instead
+// of a Postgres enum error surfacing as a 500.
+const DIGEST_MEDIA_TYPES = ['MOVIE', 'TV_SHOW', 'BOOK', 'VIDEO_GAME'];
+
 // ─── GET /api/users/me/settings/avatar-icons ─── The pickable icon set ────────
 router.get('/me/settings/avatar-icons', (req, res) => {
   res.json(FEED_AVATAR_ICONS);
@@ -389,6 +399,14 @@ router.patch('/me/settings', requireAuth, [
     .withMessage('Not a valid feed icon'),
   body('emailOnMessage').optional().isBoolean(),
   body('emailOnFriendRequest').optional().isBoolean(),
+  body('emailWeeklyDigest').optional().isBoolean(),
+  // Validated against the MediaType enum rather than accepted as free
+  // strings: an unknown value would pass Prisma's type check as a plain
+  // string and then fail at the database with an enum error, turning a bad
+  // request into a 500. Duplicates are collapsed on write below.
+  body('digestMutedTypes').optional().isArray()
+    .custom(v => v.every(t => DIGEST_MEDIA_TYPES.includes(t)))
+    .withMessage(`digestMutedTypes may only contain: ${DIGEST_MEDIA_TYPES.join(', ')}`),
 ], async (req, res, next) => {
   const e = validationResult(req);
   if (!e.isEmpty()) return res.status(422).json({ errors: e.array() });
@@ -401,6 +419,12 @@ router.patch('/me/settings', requireAuth, [
     if (req.body.avatarEmoji !== undefined)   data.avatarEmoji   = req.body.avatarEmoji || null;
     if (req.body.emailOnMessage !== undefined) data.emailOnMessage = req.body.emailOnMessage;
     if (req.body.emailOnFriendRequest !== undefined) data.emailOnFriendRequest = req.body.emailOnFriendRequest;
+    if (req.body.emailWeeklyDigest !== undefined) data.emailWeeklyDigest = req.body.emailWeeklyDigest;
+    // Whole-array replace, not a merge — the modal sends the full muted set
+    // on every toggle, so a merge would make unmuting impossible.
+    if (req.body.digestMutedTypes !== undefined) {
+      data.digestMutedTypes = { set: [...new Set(req.body.digestMutedTypes)] };
+    }
 
     const updated = await prisma.user.update({
       where: { id: req.user.id },
@@ -409,6 +433,7 @@ router.patch('/me/settings', requireAuth, [
         id: true, username: true, displayName: true,
         bio: true, profilePublic: true, email: true, avatarEmoji: true,
         emailOnMessage: true, emailOnFriendRequest: true,
+        emailWeeklyDigest: true, digestMutedTypes: true,
       },
     });
     res.json(updated);

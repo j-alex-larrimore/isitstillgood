@@ -81,6 +81,29 @@ know before touching media data:
   novella between books 2 and 3) get their real fractional number (`2.5`)
   rather than being left unnumbered.
 
+**`Review.seasonNumber` is overloaded, and this is load-bearing.** The field
+is named for TV but TV does not use it; books do, to mean something else
+entirely. Get this backwards and you silently mislabel a large fraction of
+all book reviews (120 of 312 at the time of writing), with nothing failing
+loudly:
+
+| Review is about | Row it sits on | `seasonNumber` |
+|---|---|---|
+| A whole book series | the lowest-numbered book (the series page) | `0` |
+| One individual book | that book | `null` |
+| A whole TV show | the parent show row (`parentId: null`) | `null` |
+| One TV season | that season's own row (`parentId` set) | `null` |
+
+So a book series review and a review of book 1 are *the same `MediaItem`*,
+distinguished only by `seasonNumber`. TV is the opposite: the level is the
+row, and `seasonNumber` is always `null` (verified across every TV review in
+the database). The read side that defines this is `seriesReviewWhere` in
+`src/routes/media.js`; `src/routes/feed.js` and
+`scripts/send-weekly-digest.js` both depend on it. Anything that counts,
+groups or labels reviews has to apply the table above rather than switching
+on `mediaType` alone — four media types, but six distinct things a review
+can be about.
+
 `Review.rating` (1–10) drives an auto-computed `verdict`: 1–3 `NOT_GOOD`,
 4–6 `MIXED`, 7–8 `STILL_GOOD`, 9–10 `TIMELESS`. Visibility is per-review:
 `PUBLIC` / `FRIENDS_ONLY` / `PRIVATE`.

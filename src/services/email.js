@@ -180,6 +180,36 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+// ─── Opt-out link ─────────────────────────────────────────────────────────
+// Every notification email has to carry a way out of it, and a line of text
+// saying "you can turn these off in your profile settings" is not one — it
+// names the destination without going there, and the preferences sit behind
+// a button inside a modal that nothing links to.
+//
+// So this deep-links the modal itself: profile.html reads ?prefs=1 on load
+// and opens it. username is required rather than defaulted because
+// profile.html redirects to the landing page without it (see CLAUDE.md),
+// which would send someone trying to unsubscribe to the front door.
+//
+// Note this lands on a logged-in page, so an unsubscribe still costs a
+// sign-in. That's the honest limit of this approach: a true one-click
+// unsubscribe needs a signed token that authenticates the link itself, and
+// is worth doing before any of this goes to a list of real size.
+function prefsUrl(username) {
+  return `${SITE_URL}/profile.html?username=${encodeURIComponent(username)}&prefs=1`;
+}
+
+// Footer for the opt-out-able notification emails. Kept separate from the
+// plain `footerNote` string the transactional emails pass, because those
+// (verification, email-change) must NOT offer an opt-out — you cannot
+// unsubscribe from being told your address is being changed.
+// Kept on one line: the footer is interpolated straight into a <p>, so a
+// newline before the anchor renders as a space and leaves the full stop
+// floating away from the link text ("preferences ." in the rendered mail).
+function optOutFooter(username, what = 'these emails') {
+  return `You're getting this because ${what} are on for your account. <a href="${prefsUrl(username)}" style="color:#C8832A;text-decoration:underline;">Change your email preferences</a>.`;
+}
+
 // ─── Shared transactional-email shell ─────────────────────────────────────
 // Same visual language as the invite email above — pulled out here since the
 // verification/email-change notices below need the same header/footer/CTA
@@ -326,7 +356,7 @@ async function sendEmailChangeNotice({ to, displayName, newEmail }) {
 // (the default — see the schema comment on User.emailOnMessage). Fire-and-
 // forget, same as the in-app notification it's sent alongside; a failure
 // here should never block the message itself from sending.
-async function sendNewMessageEmail({ to, displayName, fromDisplayName, fromUsername, preview }) {
+async function sendNewMessageEmail({ to, displayName, username, fromDisplayName, fromUsername, preview }) {
   const messagesUrl = `${SITE_URL}/messages.html?with=${encodeURIComponent(fromUsername)}`;
   const bodyHtml = `
     <p style="margin:0 0 16px;font-size:18px;color:#1C1710;">
@@ -343,7 +373,7 @@ async function sendNewMessageEmail({ to, displayName, fromDisplayName, fromUsern
     bodyHtml,
     ctaLabel: 'Reply',
     ctaUrl: messagesUrl,
-    footerNote: 'You can turn these emails off anytime in your profile settings.',
+    footerNote: optOutFooter(username, 'message emails'),
   });
   return sendEmail({ to, subject: `${fromDisplayName} sent you a message`, html });
 }
@@ -358,7 +388,7 @@ async function sendNewMessageEmail({ to, displayName, fromDisplayName, fromUsern
 // acted on from the Friends page, so that's where the incoming one sends
 // you; once you're actually friends, the interesting thing is the profile
 // that just opened up, so the acceptance links straight to it.
-async function sendFriendRequestEmail({ to, displayName, fromDisplayName, fromUsername }) {
+async function sendFriendRequestEmail({ to, displayName, username, fromDisplayName, fromUsername }) {
   const bodyHtml = `
     <p style="margin:0 0 16px;font-size:18px;color:#1C1710;">
       Hi <strong>${escapeHtml(displayName)}</strong> —
@@ -373,12 +403,12 @@ async function sendFriendRequestEmail({ to, displayName, fromDisplayName, fromUs
     bodyHtml,
     ctaLabel: 'View request',
     ctaUrl: `${SITE_URL}/friends.html`,
-    footerNote: 'You can turn these emails off anytime in your profile settings.',
+    footerNote: optOutFooter(username, 'friend request emails'),
   });
   return sendEmail({ to, subject: `${fromDisplayName} sent you a friend request`, html });
 }
 
-async function sendFriendAcceptedEmail({ to, displayName, friendDisplayName, friendUsername }) {
+async function sendFriendAcceptedEmail({ to, displayName, username, friendDisplayName, friendUsername }) {
   const bodyHtml = `
     <p style="margin:0 0 16px;font-size:18px;color:#1C1710;">
       Hi <strong>${escapeHtml(displayName)}</strong> —
@@ -392,9 +422,114 @@ async function sendFriendAcceptedEmail({ to, displayName, friendDisplayName, fri
     bodyHtml,
     ctaLabel: `View ${friendDisplayName}'s profile`,
     ctaUrl: `${SITE_URL}/profile.html?username=${encodeURIComponent(friendUsername)}`,
-    footerNote: 'You can turn these emails off anytime in your profile settings.',
+    footerNote: optOutFooter(username, 'friend request emails'),
   });
   return sendEmail({ to, subject: `${friendDisplayName} accepted your friend request`, html });
+}
+
+// ─── Weekly friend-activity digest ────────────────────────────────────────
+// Sent by scripts/send-weekly-digest.js (weekly cron) to users with
+// emailWeeklyDigest:true. The headline number is the point: how much more of
+// your friends' opinions you can now read, as a reason to open the feed.
+//
+// Written reviews and bare ratings are reported as two separate numbers, and
+// never blended into one "activity" figure. They are different things — a
+// week of 3 written reviews and a week of 3 stars are not the same week —
+// and keeping them apart is also what lets an import be counted honestly:
+// 912 imported ratings say "912 more of this person's opinions are readable
+// now", which is genuinely useful, while a blended total would read as 912
+// reviews written in a week, which is false.
+//
+// byType is already filtered and sorted by the script —
+// [{ kind, reviews, ratings, total }], with each user's digestMutedTypes
+// removed, so a muted type is absent rather than zero. `kind` is one of six
+// values (films, TV shows, TV seasons, books, book series, games), not one
+// of the four MediaType values; muting still happens on the four. The
+// totals are sums of those same entries, so the breakdown always adds up to
+// the headline.
+//
+// The script never calls this with both totals 0 — see its comment on why a
+// "nothing happened" email is worse than no email.
+async function sendWeeklyDigestEmail({ to, displayName, username, totalReviews, totalRatings, byType, friendCount }) {
+  // Six kinds, not four media types: a whole TV show and one season of it
+  // are different news, and so are a book and a whole series. See
+  // reviewKind in scripts/send-weekly-digest.js, and the Review.seasonNumber
+  // table in CLAUDE.md, for how the two levels are told apart.
+  //
+  // Capitalised: these head their own lines in the breakdown list, where a
+  // lowercase "films" reads as a dropped word rather than a label.
+  const TYPE_WORDS = {
+    MOVIE:       ['Film', 'Films'],
+    TV_SHOW:     ['TV show', 'TV shows'],
+    TV_SEASON:   ['TV season', 'TV seasons'],
+    BOOK:        ['Book', 'Books'],
+    BOOK_SERIES: ['Book series', 'Book series'],
+    VIDEO_GAME:  ['Game', 'Games'],
+  };
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+  // Only ever names the kinds that actually happened, so a ratings-only
+  // week (every import, and most weeks) never says "and 0 reviews".
+  const parts = [];
+  if (totalReviews) parts.push(`<strong>${plural(totalReviews, 'written review', 'written reviews')}</strong>`);
+  if (totalRatings) parts.push(`<strong>${plural(totalRatings, 'rating', 'ratings')}</strong>`);
+  const headline = parts.join(' and ');
+
+  // Per type: "· Films — 840 ratings, 2 written". Shown whenever more than
+  // one media type is involved, since that is when the single headline
+  // number stops telling you what the week was made of.
+  const breakdown = byType.length > 1
+    ? `<p style="margin:0 0 24px;font-size:14px;color:#3D3526;line-height:1.8;">
+         ${byType.map(t => {
+           // Always the plural form: this is a category heading with its
+           // own count beside it, so "Games — 1 rating" reads correctly
+           // where "Game — 1 rating" reads like a mistake.
+           const [, label] = TYPE_WORDS[t.kind] || ['item', 'items'];
+           const bits = [];
+           if (t.ratings) bits.push(plural(t.ratings, 'rating', 'ratings'));
+           if (t.reviews) bits.push(`${t.reviews} written`);
+           return `· ${label} — ${bits.join(', ')}`;
+         }).join('<br>')}
+       </p>`
+    : '';
+
+  // "friends" is the whole premise of the digest, so say how many are
+  // behind the number — the same total reads very differently depending on
+  // whether it came from 2 people or 30.
+  const bodyHtml = `
+    <p style="margin:0 0 16px;font-size:18px;color:#1C1710;">
+      Hi <strong>${escapeHtml(displayName)}</strong> —
+    </p>
+    <p style="margin:0 0 16px;font-size:14px;color:#3D3526;line-height:1.6;">
+      Last week your friends added ${headline}${friendCount
+        ? ` from ${plural(friendCount, 'friend', 'friends')}`
+        : ''}.
+    </p>
+    ${breakdown}`;
+
+  const html = buildEmailHtml({
+    title: 'Your friends last week — Is It (Still) Good',
+    bodyHtml,
+    ctaLabel: 'Open your feed',
+    // The site root, not a /feed.html — there isn't one. index.html IS the
+    // home feed and already opens in 'friends' mode (see its feedMode
+    // default), so the root lands a logged-in reader exactly where the
+    // ratings and reviews this email is counting are.
+    ctaUrl: `${SITE_URL}/`,
+    footerNote: optOutFooter(username, 'weekly summary emails'),
+  });
+
+  // Subject mirrors the body's wording, minus the markup — the same
+  // "only name what happened" rule, so it never promises reviews that are
+  // actually ratings.
+  const subjParts = [];
+  if (totalReviews) subjParts.push(plural(totalReviews, 'review', 'reviews'));
+  if (totalRatings) subjParts.push(plural(totalRatings, 'rating', 'ratings'));
+  return sendEmail({
+    to,
+    subject: `Your friends added ${subjParts.join(' and ')} last week`,
+    html,
+  });
 }
 
 module.exports = {
@@ -402,4 +537,6 @@ module.exports = {
   sendVerificationEmail, sendEmailChangeConfirmation, sendEmailChangeNotice,
   sendNewMessageEmail,
   sendFriendRequestEmail, sendFriendAcceptedEmail,
+  sendWeeklyDigestEmail,
+  prefsUrl,
 };

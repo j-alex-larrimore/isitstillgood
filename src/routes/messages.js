@@ -86,6 +86,9 @@ router.post('/', requireAuth, [
       sendNewMessageEmail({
         to: recipient.email,
         displayName: recipient.displayName,
+        // Recipient's own username, for the footer's opt-out link —
+        // fromUsername below is the sender's and points the wrong way.
+        username: recipient.username,
         fromDisplayName: req.user.displayName,
         fromUsername: req.user.username,
         preview: msgBody.slice(0, 80),
