@@ -21,13 +21,10 @@ const API_URL = process.env.API_URL || 'https://api.isitstillgood.com/api';
 // We call the Resend REST API directly with fetch() rather than their SDK
 // to keep the dependency simple and avoid version conflicts.
 async function sendEmail({ to, subject, html }) {
-  // If no API key is configured, log the email to console instead of failing.
-  // This lets the rest of the invite flow work during development/testing.
-  // Debug: log what env vars are visible at runtime
-  console.log('[Email] RESEND_API_KEY present:', !!process.env.RESEND_API_KEY);
-  console.log('[Email] RESEND_API_KEY length:', process.env.RESEND_API_KEY?.length || 0);
-  console.log('[Email] NODE_ENV:', process.env.NODE_ENV);
-
+  // No API key configured: log the email instead of failing, so the invite
+  // and verification flows still work in development. Deliberately quiet on
+  // the happy path — this runs once per recipient, and the weekly digest
+  // loops it, so anything logged here is logged N times per run.
   if (!process.env.RESEND_API_KEY) {
     console.log('📧 [Email — no RESEND_API_KEY set, logging instead]');
     console.log(`  To:      ${to}`);
