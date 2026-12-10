@@ -89,14 +89,14 @@ async function sendInviteEmail({ to, inviterName, customMessage, inviteToken }) 
   <title>You're invited to Is It (Still) Good</title>
 </head>
 <body style="margin:0;padding:0;background:#F5EFE0;font-family:Georgia,serif;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#F5EFE0;padding:40px 20px;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#F5EFE0;padding:40px 12px;">
     <tr>
       <td align="center">
-        <table width="560" cellpadding="0" cellspacing="0" style="max-width:560px;background:#FFFCF5;border:1px solid #D9CEBC;border-radius:12px;overflow:hidden;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#FFFCF5;border:1px solid #D9CEBC;border-radius:12px;overflow:hidden;">
           
           <!-- Header -->
           <tr>
-            <td style="background:#1C1710;padding:24px 32px;border-bottom:3px solid #C8832A;">
+            <td style="background:#1C1710;padding:22px;border-bottom:3px solid #C8832A;">
               <p style="margin:0;font-family:Georgia,serif;font-size:22px;font-weight:bold;color:#F5EFE0;">
                 Is It <em style="color:#E8A84A;">(Still)</em> Good
               </p>
@@ -108,7 +108,7 @@ async function sendInviteEmail({ to, inviterName, customMessage, inviteToken }) 
 
           <!-- Body -->
           <tr>
-            <td style="padding:32px;">
+            <td style="padding:26px 22px;">
               <p style="margin:0 0 16px;font-size:18px;color:#1C1710;">
                 <strong>${escapeHtml(inviterName)}</strong> invited you to join
               </p>
@@ -147,7 +147,7 @@ async function sendInviteEmail({ to, inviterName, customMessage, inviteToken }) 
 
           <!-- Footer -->
           <tr>
-            <td style="padding:16px 32px;border-top:1px solid #D9CEBC;background:#FAF7F2;">
+            <td style="padding:16px 22px;border-top:1px solid #D9CEBC;background:#FAF7F2;">
               <p style="margin:0;font-size:11px;color:#7A6E5A;font-family:monospace;letter-spacing:0.05em;">
                 This invite was sent by ${escapeHtml(inviterName)} via IsItStillGood.com. 
                 This link expires in 7 days.
@@ -239,14 +239,14 @@ function buildEmailHtml({ title, bodyHtml, ctaLabel, ctaUrl, footerNote }) {
   <title>${escapeHtml(title)}</title>
 </head>
 <body style="margin:0;padding:0;background:#F5EFE0;font-family:Georgia,serif;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#F5EFE0;padding:40px 20px;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#F5EFE0;padding:40px 12px;">
     <tr>
       <td align="center">
-        <table width="560" cellpadding="0" cellspacing="0" style="max-width:560px;background:#FFFCF5;border:1px solid #D9CEBC;border-radius:12px;overflow:hidden;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#FFFCF5;border:1px solid #D9CEBC;border-radius:12px;overflow:hidden;">
 
           <!-- Header -->
           <tr>
-            <td style="background:#1C1710;padding:24px 32px;border-bottom:3px solid #C8832A;">
+            <td style="background:#1C1710;padding:22px;border-bottom:3px solid #C8832A;">
               <p style="margin:0;font-family:Georgia,serif;font-size:22px;font-weight:bold;color:#F5EFE0;">
                 Is It <em style="color:#E8A84A;">(Still)</em> Good
               </p>
@@ -258,7 +258,7 @@ function buildEmailHtml({ title, bodyHtml, ctaLabel, ctaUrl, footerNote }) {
 
           <!-- Body -->
           <tr>
-            <td style="padding:32px;">
+            <td style="padding:26px 22px;">
               ${bodyHtml}
               ${ctaHtml}
             </td>
@@ -266,7 +266,7 @@ function buildEmailHtml({ title, bodyHtml, ctaLabel, ctaUrl, footerNote }) {
 
           <!-- Footer -->
           <tr>
-            <td style="padding:16px 32px;border-top:1px solid #D9CEBC;background:#FAF7F2;">
+            <td style="padding:16px 22px;border-top:1px solid #D9CEBC;background:#FAF7F2;">
               <p style="margin:0;font-size:11px;color:#7A6E5A;font-family:monospace;letter-spacing:0.05em;">
                 ${footerNote || 'IsItStillGood.com'}
               </p>
@@ -447,7 +447,7 @@ async function sendFriendAcceptedEmail({ to, displayName, username, friendDispla
 //
 // The script never calls this with both totals 0 — see its comment on why a
 // "nothing happened" email is worse than no email.
-async function sendWeeklyDigestEmail({ to, displayName, username, totalReviews, totalRatings, byType, friendCount }) {
+async function sendWeeklyDigestEmail({ to, displayName, username, totalReviews, totalRatings, byType, friendCount, friends = [] }) {
   // Six kinds, not four media types: a whole TV show and one season of it
   // are different news, and so are a book and a whole series. See
   // reviewKind in scripts/send-weekly-digest.js, and the Review.seasonNumber
@@ -464,6 +464,19 @@ async function sendWeeklyDigestEmail({ to, displayName, username, totalReviews, 
     VIDEO_GAME:  ['Game', 'Games'],
   };
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+  // Mid-sentence forms ("3 games", "2 TV seasons"), spelled out rather
+  // than lowercased from TYPE_WORDS — toLowerCase() turned "TV seasons"
+  // into "tv seasons", and any later acronym label would break the same
+  // way. These run inside a clause, so only the acronyms stay capitalised.
+  const TYPE_WORDS_INLINE = {
+    MOVIE:       ['film', 'films'],
+    TV_SHOW:     ['TV show', 'TV shows'],
+    TV_SEASON:   ['TV season', 'TV seasons'],
+    BOOK:        ['book', 'books'],
+    BOOK_SERIES: ['book series', 'book series'],
+    VIDEO_GAME:  ['game', 'games'],
+  };
 
   // Only ever names the kinds that actually happened, so a ratings-only
   // week (every import, and most weeks) never says "and 0 reviews".
@@ -490,6 +503,77 @@ async function sendWeeklyDigestEmail({ to, displayName, username, totalReviews, 
        </p>`
     : '';
 
+  // A digest link carries the sharer-style full filter state, so it needs
+  // ref=digest — browse.html reads reviewedBy and sort only under a ref
+  // (see its isShareLink). Without it the link lands on an unfiltered
+  // browse, which is the bug the person-chip params already hit once.
+  //
+  // sort=ratedRecent is on the LINK, never the page default: arriving from
+  // the email shows that friend's newest ratings first, while a plain
+  // visit to Browse still opens on Highest Rated.
+  //
+  // Which Browse tab each kind opens. TV_SEASON and BOOK_SERIES are not
+  // MediaTypes, so they ride their parent type plus `individual` — what
+  // Browse uses to switch between one row per series and one row per
+  // season/book (showIndividually in browse.html). `individual` is read
+  // under a ref too, so these links need ref=digest for that as well.
+  const KIND_TO_BROWSE = {
+    MOVIE:       { type: 'MOVIE' },
+    TV_SHOW:     { type: 'TV_SHOW' },
+    TV_SEASON:   { type: 'TV_SHOW', individual: 'true' },
+    BOOK:        { type: 'BOOK',    individual: 'true' },
+    BOOK_SERIES: { type: 'BOOK' },
+    VIDEO_GAME:  { type: 'VIDEO_GAME' },
+  };
+  function browseUrl(forUsername, { genre, kind } = {}) {
+    const qp = new URLSearchParams({
+      ref: 'digest',
+      reviewedBy: forUsername,
+      sort: 'ratedRecent',
+    });
+    if (genre) qp.set('genre', genre);
+    for (const [k, v] of Object.entries(KIND_TO_BROWSE[kind] || {})) qp.set(k, v);
+    return `${SITE_URL}/browse.html?${qp}`;
+  }
+
+  // Who did what, most recently rated first (ordered by the caller). The
+  // counts here use the singular/plural form rather than the breakdown's
+  // always-plural headings, because they run inline as a sentence:
+  // "3 films, 1 book" — not a column of labels.
+  const friendsHtml = friends.length
+    ? `<p style="margin:0 0 8px;font-family:'DM Mono',monospace;font-size:11px;
+                letter-spacing:.08em;text-transform:uppercase;color:#8A7B63;">Who's been rating</p>
+       ${friends.map(f => {
+          // Each count is its own link to that friend's reviews in that one
+          // media type, and is styled to look like one: bold alone read as
+          // emphasis, so the thing most worth clicking was the thing that
+          // least looked clickable.
+          const bits = f.byType.map(t => {
+            const [one, many] = TYPE_WORDS_INLINE[t.kind] || ['item', 'items'];
+            return `<a href="${escapeHtml(browseUrl(f.username, { kind: t.kind }))}"
+                       style="color:#C8832A;text-decoration:underline;font-weight:bold;">${plural(t.total, one, many)}</a>`;
+          }).join('<span style="color:#1C1710;">, </span>');
+          // Each genre opens Browse already filtered to that friend AND
+          // that genre. Genres are free text on the item, so they are
+          // escaped for the attribute and encoded for the query separately.
+          const genreLinks = (f.genres || []).map(g =>
+            `<a href="${escapeHtml(browseUrl(f.username, { genre: g }))}"
+                style="color:#8A7B63;text-decoration:none;border-bottom:1px dotted #D9CEBC;">${escapeHtml(g)}</a>`
+          ).join('<span style="color:#C4B79E;"> · </span>');
+          // Name and counts share one strong line: what a friend watched or
+          // read is the news. An earlier pass had the genres louder than the
+          // media type — bright, underlined, on their own line — while
+          // "3 games" sat grey beside the name. Genres are a way in, not the
+          // headline, so they sit smaller and quieter underneath.
+          return `<p style="margin:0 0 4px;font-size:15px;color:#1C1710;line-height:1.5;">
+                    <a href="${escapeHtml(browseUrl(f.username))}"
+                       style="color:#1C1710;text-decoration:none;font-weight:bold;">${escapeHtml(f.displayName)}</a>
+                    <span style="color:#1C1710;"> — </span>${bits}
+                  </p>
+                  ${genreLinks ? `<p style="margin:0 0 16px;font-size:12px;line-height:1.7;color:#A3957C;">${genreLinks}</p>` : '<div style="height:16px;"></div>'}`;
+       }).join('')}`
+    : '';
+
   // "friends" is the whole premise of the digest, so say how many are
   // behind the number — the same total reads very differently depending on
   // whether it came from 2 people or 30.
@@ -502,7 +586,8 @@ async function sendWeeklyDigestEmail({ to, displayName, username, totalReviews, 
         ? ` from ${plural(friendCount, 'friend', 'friends')}`
         : ''}.
     </p>
-    ${breakdown}`;
+    ${breakdown}
+    ${friendsHtml}`;
 
   const html = buildEmailHtml({
     title: 'Your friends last week — Is It (Still) Good',

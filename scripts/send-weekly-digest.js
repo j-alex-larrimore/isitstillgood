@@ -105,6 +105,11 @@ function reviewKind(mediaType, parentId, seasonNumber) {
   return mediaType;
 }
 
+// Four is what fits on one line at phone width without wrapping into a
+// second row of links, and a fifth genre adds little — the tail is long
+// and thin, so ranks 5+ are usually single-item noise.
+const MAX_GENRES_PER_FRIEND = 4;
+
 const MUTE_TYPE = {
   MOVIE: 'MOVIE', VIDEO_GAME: 'VIDEO_GAME',
   TV_SHOW: 'TV_SHOW', TV_SEASON: 'TV_SHOW',
@@ -187,60 +192,74 @@ async function main() {
       // only suggest it were optional.
       const COUNTABLE = {
         userId: { in: friendIds },
-        createdAt: { gte: since, lt: until },
+        // updatedAt, NOT createdAt — the same clock src/routes/feed.js
+        // sorts on ("edits always bubble to the top"). A rating from
+        // August that someone wrote up this week is this week's news, and
+        // filtering on createdAt silently dropped it while the feed the
+        // email links to showed it near the top. Real case: a 9/10 XCOM 2
+        // rating created 2026-08-31 and written up 2026-12-04.
+        //
+        // reviewText then classifies it correctly without extra work: an
+        // older rating that gained text counts as a written review, and a
+        // textless row whose rating changed counts as a rating. A row can
+        // count in two different weeks — rated in one, written up in
+        // another — which is right, because both were real activity.
+        updatedAt: { gte: since, lt: until },
         visibility: { in: ['PUBLIC', 'FRIENDS_ONLY'] },
         hiddenFromFeed: false,
       };
 
-      // Grouped by item AND seasonNumber, because seasonNumber is what
-      // separates a book-series review from a book review (see reviewKind).
-      // Two passes over the same window — everything, then only the rows
-      // with text — and subtracting gives the bare-rating count per bucket.
-      // Cheaper and less fragile than pulling every row's reviewText back
-      // here just to test it for emptiness.
-      const [grouped, groupedWritten] = await Promise.all([
-        prisma.review.groupBy({
-          by: ['mediaItemId', 'seasonNumber'], where: COUNTABLE, _count: { _all: true },
-        }),
-        prisma.review.groupBy({
-          by: ['mediaItemId', 'seasonNumber'],
-          where: { ...COUNTABLE, reviewText: { not: null } },
-          _count: { _all: true },
-        }),
-      ]);
-      if (!grouped.length) {
+      // One findMany rather than two groupBys. The per-friend section
+      // needs userId, each item's genres and the newest createdAt, and a
+      // groupBy keyed on mediaItemId can reach none of them. Volume is the
+      // reason this is affordable: a week of site-wide activity is double
+      // digits, and the heaviest case on record — a 912-rating Letterboxd
+      // import landing in one week — is still one cheap indexed read.
+      //
+      // Drafts are absent on purpose: the client extension in
+      // src/lib/prisma.js injects isDraft:false into findMany, so
+      // repeating it here would only suggest it were optional.
+      const rows = await prisma.review.findMany({
+        where: COUNTABLE,
+        select: {
+          userId: true, seasonNumber: true, updatedAt: true, reviewText: true,
+          mediaItem: { select: { mediaType: true, parentId: true, genres: true } },
+        },
+      });
+      if (!rows.length) {
         stats.nothingToReport++;
         continue;
       }
 
-      // groupBy can't reach through to the related mediaItem, so resolve
-      // mediaType and parentId in one follow-up query keyed by the ids it
-      // returned. parentId is what tells a TV season from a whole show.
-      const items = await prisma.mediaItem.findMany({
-        where: { id: { in: [...new Set(grouped.map(g => g.mediaItemId))] } },
-        select: { id: true, mediaType: true, parentId: true },
-      });
-      const itemById = new Map(items.map(i => [i.id, i]));
+      // Muting is applied here, once, before anything is counted — so the
+      // totals, the per-type breakdown and the friend list can never
+      // disagree about what the week contained. Muting is by MediaType, so
+      // a kind drops out when the type behind it is muted: turning off
+      // BOOK removes books and series together.
+      const muted = new Set(user.digestMutedTypes);
+      const counts = {};           // kind  -> { reviews, ratings }
+      const perFriend = new Map(); // userId -> { counts, genres, lastAt }
 
-      const bucketKey = g => `${g.mediaItemId}\u0000${g.seasonNumber}`;
-      const writtenBy = new Map(groupedWritten.map(g => [bucketKey(g), g._count._all]));
+      for (const r of rows) {
+        if (!r.mediaItem) continue;
+        const kind = reviewKind(r.mediaItem.mediaType, r.mediaItem.parentId, r.seasonNumber);
+        if (muted.has(MUTE_TYPE[kind])) continue;
+        // reviewText is null or real text — no empty or whitespace-only
+        // rows exist, verified across all 1200 (see the header).
+        const field = r.reviewText !== null ? 'reviews' : 'ratings';
 
-      const counts = {};
-      for (const g of grouped) {
-        const item = itemById.get(g.mediaItemId);
-        if (!item) continue;
-        const kind = reviewKind(item.mediaType, item.parentId, g.seasonNumber);
-        const written = writtenBy.get(bucketKey(g)) || 0;
         counts[kind] = counts[kind] || { reviews: 0, ratings: 0 };
-        counts[kind].reviews += written;
-        counts[kind].ratings += g._count._all - written;
+        counts[kind][field]++;
+
+        let f = perFriend.get(r.userId);
+        if (!f) { f = { counts: {}, genres: new Map(), lastAt: r.updatedAt }; perFriend.set(r.userId, f); }
+        f.counts[kind] = f.counts[kind] || { reviews: 0, ratings: 0 };
+        f.counts[kind][field]++;
+        if (r.updatedAt > f.lastAt) f.lastAt = r.updatedAt;
+        for (const g of r.mediaItem.genres) f.genres.set(g, (f.genres.get(g) || 0) + 1);
       }
 
-      // Muting is by MediaType, so a kind is dropped when the type behind
-      // it is muted — turning off BOOK removes books and series together.
-      const muted = new Set(user.digestMutedTypes);
       const byType = Object.entries(counts)
-        .filter(([kind]) => !muted.has(MUTE_TYPE[kind]))
         .map(([kind, c]) => ({ kind, ...c, total: c.reviews + c.ratings }))
         .sort((a, b) => b.total - a.total);
       const totalReviews = byType.reduce((n, t) => n + t.reviews, 0);
@@ -255,21 +274,40 @@ async function main() {
         continue;
       }
 
-      // friendCount is the friends who actually posted, not the whole
-      // friend list — "12 reviews across 3 friends" should describe the 12.
-      const activeFriends = await prisma.review.findMany({
-        where: {
-          ...COUNTABLE,
-          mediaItem: muted.size ? { mediaType: { notIn: [...muted] } } : undefined,
-        },
-        select: { userId: true },
-        distinct: ['userId'],
+      // Names for the friend section. perFriend is already mute-filtered,
+      // so its size is also the "from N friends" figure — the friends who
+      // actually posted something this reader can see, not the whole list.
+      const friendUsers = await prisma.user.findMany({
+        where: { id: { in: [...perFriend.keys()] } },
+        select: { id: true, username: true, displayName: true },
       });
+
+      // Most recently rated first, which is also the order the genre links
+      // land in: a digest is about what just happened, so the friend who
+      // rated an hour ago leads over the one who rated six days ago with a
+      // bigger pile.
+      const friends = friendUsers.map(u => {
+        const f = perFriend.get(u.id);
+        return {
+          username: u.username,
+          displayName: u.displayName || u.username,
+          lastAt: f.lastAt,
+          byType: Object.entries(f.counts)
+            .map(([kind, c]) => ({ kind, ...c, total: c.reviews + c.ratings }))
+            .sort((a, b) => b.total - a.total),
+          // Ties broken alphabetically so the same week always renders the
+          // same way rather than shuffling on Map insertion order.
+          genres: [...f.genres.entries()]
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+            .slice(0, MAX_GENRES_PER_FRIEND)
+            .map(([name]) => name),
+        };
+      }).sort((a, b) => b.lastAt - a.lastAt);
 
       const summary = `${totalReviews} review(s) + ${totalRatings} rating(s) — `
         + byType.map(t => `${t.kind}:${t.reviews}w/${t.ratings}r`).join(' ');
       if (dryRun) {
-        console.log(`+ ${user.username} <${user.email}> — ${summary} from ${activeFriends.length} friend(s)`);
+        console.log(`+ ${user.username} <${user.email}> — ${summary} from ${friends.length} friend(s)`);
         stats.sent++;
         continue;
       }
@@ -281,7 +319,8 @@ async function main() {
         totalReviews,
         totalRatings,
         byType,
-        friendCount: activeFriends.length,
+        friendCount: friends.length,
+        friends,
       });
       console.log(`✓ ${user.username} — ${summary}`);
       stats.sent++;
