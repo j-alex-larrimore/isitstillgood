@@ -64,6 +64,36 @@ async function rotateRefreshToken(oldToken) {
   return issueRefreshToken(record.userId);
 }
 
+// ─── Suggestion-dismissal token ───────────────────────────────────────────────
+// Authenticates ONE action from an email link: "don't suggest this person
+// again". The weekly digest has no session to lean on, and the existing
+// unsubscribe link's answer — deep-link a logged-in page — costs a sign-in,
+// which is too much friction to spend on dismissing a suggestion.
+//
+// Claims are named uid/did rather than sub precisely so this can never be
+// mistaken for a session: requireAuth now demands type:'access', and even if
+// that check were removed, there is no sub here to resolve to a user. The
+// worst a leaked link can do is hide one suggestion from one person, which
+// DELETE /api/friends/suggestions/dismiss/:userId undoes.
+//
+// 90 days because the link has to outlive the email it rides in; somebody
+// clearing out their inbox two months later should still have it work.
+function signSuggestionDismissToken(userId, dismissedId) {
+  return jwt.sign(
+    { uid: userId, did: dismissedId, type: 'suggestion_dismiss' },
+    process.env.JWT_SECRET,
+    { expiresIn: '90d' }
+  );
+}
+
+// Throws on a bad signature, an expired token, or a token of any other type.
+function verifySuggestionDismissToken(token) {
+  const payload = jwt.verify(token, process.env.JWT_SECRET);
+  if (payload.type !== 'suggestion_dismiss') throw new Error('Wrong token type');
+  if (!payload.uid || !payload.did) throw new Error('Malformed token');
+  return { userId: payload.uid, dismissedId: payload.did };
+}
+
 // ─── Cookie helpers ───────────────────────────────────────────────────────────
 // Sets both tokens as httpOnly cookies so they're not accessible to JavaScript.
 // The refresh token cookie is scoped to /api/auth/refresh so it's only sent
@@ -100,6 +130,8 @@ function clearAuthCookies(res) {
 
 module.exports = {
   signAccessToken,
+  signSuggestionDismissToken,
+  verifySuggestionDismissToken,
   issueRefreshToken,
   rotateRefreshToken,
   setAuthCookies,

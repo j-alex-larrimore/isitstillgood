@@ -110,6 +110,10 @@ function reviewKind(mediaType, parentId, seasonNumber) {
 // and thin, so ranks 5+ are usually single-item noise.
 const MAX_GENRES_PER_FRIEND = 4;
 
+// Three is what the email can carry without turning into a directory. The
+// list is a nudge, not a browse page — friends.html has the full ranking.
+const MAX_SUGGESTIONS_IN_EMAIL = 3;
+
 const MUTE_TYPE = {
   MOVIE: 'MOVIE', VIDEO_GAME: 'VIDEO_GAME',
   TV_SHOW: 'TV_SHOW', TV_SEASON: 'TV_SHOW',
@@ -163,6 +167,99 @@ async function main() {
     },
   });
   console.log(`${recipients.length} user(s) have the digest enabled.\n`);
+
+  // ── Friend-suggestion inputs ────────────────────────────────────────
+  // Fetched once for the whole run rather than per recipient: the data is
+  // the same for everybody and the loop would otherwise issue five more
+  // queries per email.
+  //
+  // The ranking here is NOT the one GET /api/friends/suggestions uses, and
+  // the difference is deliberate. On the site an empty list is a dead page,
+  // so that endpoint falls back to taste overlap and raw activity to make
+  // sure everyone sees somebody. An email is uninvited, so it holds a
+  // higher bar: no mutual friend, no suggestion, even if that means sending
+  // a digest with no suggestions at all.
+  const [allFriendships, allDismissals, suggestable, writtenTotals, writtenRecent] = await Promise.all([
+    prisma.friendship.findMany({ select: { initiatorId: true, receiverId: true, status: true } }),
+    prisma.suggestionDismissal.findMany({ select: { userId: true, dismissedId: true } }),
+    prisma.user.findMany({
+      where: { canceledAt: null, isVerified: true },
+      select: { id: true, username: true, displayName: true },
+    }),
+    // PUBLIC only, on both counts. A FRIENDS_ONLY review is invisible to
+    // someone you are not yet friends with, so ranking a stranger by it
+    // would rank them on something the reader is not entitled to see.
+    prisma.review.groupBy({
+      by: ['userId'],
+      where: { visibility: 'PUBLIC', hiddenFromFeed: false, reviewText: { not: null } },
+      _count: { _all: true },
+    }),
+    prisma.review.groupBy({
+      by: ['userId'],
+      where: {
+        visibility: 'PUBLIC', hiddenFromFeed: false, reviewText: { not: null },
+        updatedAt: { gte: since, lt: until },
+      },
+      _count: { _all: true },
+    }),
+  ]);
+
+  const totalWritten  = new Map(writtenTotals.map(r => [r.userId, r._count._all]));
+  const recentWritten = new Map(writtenRecent.map(r => [r.userId, r._count._all]));
+  const dismissedBy   = new Map();
+  for (const d of allDismissals) {
+    if (!dismissedBy.has(d.userId)) dismissedBy.set(d.userId, new Set());
+    dismissedBy.get(d.userId).add(d.dismissedId);
+  }
+
+  // Who each user is already connected to, in ANY state — accepted, pending
+  // either way, or blocked either way. All of them are off the table.
+  const relatedTo = new Map();
+  const friendsOf = new Map();
+  const note = (m, a, b) => { if (!m.has(a)) m.set(a, new Set()); m.get(a).add(b); };
+  for (const f of allFriendships) {
+    note(relatedTo, f.initiatorId, f.receiverId);
+    note(relatedTo, f.receiverId, f.initiatorId);
+    if (f.status === 'ACCEPTED') {
+      note(friendsOf, f.initiatorId, f.receiverId);
+      note(friendsOf, f.receiverId, f.initiatorId);
+    }
+  }
+
+  // Ranked exactly as specified: mutual friends, then reviews written this
+  // week, then reviews written in total. At least one mutual friend is a
+  // gate, not a tie-break — a candidate with none is never returned.
+  function suggestionsFor(userId) {
+    const mine    = friendsOf.get(userId) || new Set();
+    const related = relatedTo.get(userId) || new Set();
+    const denied  = dismissedBy.get(userId) || new Set();
+    if (!mine.size) return [];
+
+    const out = [];
+    for (const c of suggestable) {
+      if (c.id === userId || related.has(c.id) || denied.has(c.id)) continue;
+      let mutual = 0;
+      for (const f of friendsOf.get(c.id) || []) if (mine.has(f)) mutual++;
+      if (!mutual) continue;
+      out.push({
+        id: c.id,
+        username: c.username,
+        displayName: c.displayName || c.username,
+        mutualFriends: mutual,
+        recentReviews: recentWritten.get(c.id) || 0,
+        totalReviews:  totalWritten.get(c.id)  || 0,
+      });
+    }
+    return out.sort((a, b) =>
+      b.mutualFriends - a.mutualFriends ||
+      b.recentReviews - a.recentReviews ||
+      b.totalReviews  - a.totalReviews  ||
+      // Everything above can tie on a small graph; without a final
+      // deterministic key the same week would render a different three
+      // each run, purely on row order.
+      a.displayName.localeCompare(b.displayName)
+    ).slice(0, MAX_SUGGESTIONS_IN_EMAIL);
+  }
 
   const stats = { sent: 0, noFriends: 0, nothingToReport: 0, allMuted: 0, failed: 0 };
 
@@ -304,10 +401,15 @@ async function main() {
         };
       }).sort((a, b) => b.lastAt - a.lastAt);
 
+      const suggestions = suggestionsFor(user.id);
+
       const summary = `${totalReviews} review(s) + ${totalRatings} rating(s) — `
         + byType.map(t => `${t.kind}:${t.reviews}w/${t.ratings}r`).join(' ');
       if (dryRun) {
-        console.log(`+ ${user.username} <${user.email}> — ${summary} from ${friends.length} friend(s)`);
+        const sugg = suggestions.length
+          ? suggestions.map(x => `${x.username}(m${x.mutualFriends}/w${x.recentReviews}/t${x.totalReviews})`).join(' ')
+          : 'none';
+        console.log(`+ ${user.username} <${user.email}> — ${summary} from ${friends.length} friend(s) | suggest: ${sugg}`);
         stats.sent++;
         continue;
       }
@@ -321,6 +423,8 @@ async function main() {
         byType,
         friendCount: friends.length,
         friends,
+        userId: user.id,
+        suggestions,
       });
       console.log(`✓ ${user.username} — ${summary}`);
       stats.sent++;

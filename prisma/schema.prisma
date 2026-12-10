@@ -278,6 +278,8 @@ model User {
   emailVerificationTokens EmailVerificationToken[]
   pendingImports  PendingImport[]
   badges          UserBadge[]
+  suggestionsDismissed  SuggestionDismissal[] @relation("SuggestionDismisser")
+  dismissedAsSuggestion SuggestionDismissal[] @relation("SuggestionDismissed")
   importEvents    ImportEvent[]
 
   // ─── Where this account came from ──────────────────────────────────────
@@ -333,6 +335,27 @@ model RefreshToken {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt   DateTime
   createdAt   DateTime @default(now())
+}
+
+// Someone a user has told us not to suggest again. One row per (user,
+// target) pair, written by the weekly digest's dismiss link and honoured
+// by GET /api/friends/suggestions.
+//
+// Deliberately NOT a Friendship status. A dismissal is one-directional and
+// invisible: it says nothing about the other person, must not stop them
+// being suggested to anyone else, must not stop either of you friending
+// the other later, and must never be mistaken for a block. Folding it into
+// FriendStatus would have put it in the path of every existing query that
+// reasons about friendship in either direction.
+model SuggestionDismissal {
+  id          String   @id @default(cuid())
+  userId      String
+  dismissedId String
+  createdAt   DateTime @default(now())
+  user      User @relation("SuggestionDismisser", fields: [userId], references: [id], onDelete: Cascade)
+  dismissed User @relation("SuggestionDismissed", fields: [dismissedId], references: [id], onDelete: Cascade)
+  @@unique([userId, dismissedId])
+  @@index([userId])
 }
 
 model Friendship {

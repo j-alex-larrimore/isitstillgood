@@ -17,6 +17,11 @@ const SITE_URL = process.env.CLIENT_URL || 'https://isitstillgood.com';
 // a new required var for a URL that's already fixed in practice.
 const API_URL = process.env.API_URL || 'https://api.isitstillgood.com/api';
 
+// Only the digest uses this, to mint the per-suggestion "not interested"
+// links. Required lazily-safe: lib/tokens pulls in lib/prisma, which is a
+// shared singleton this process already has.
+const { signSuggestionDismissToken } = require('../lib/tokens');
+
 // ─── Send via Resend API ──────────────────────────────────────────────────────
 // We call the Resend REST API directly with fetch() rather than their SDK
 // to keep the dependency simple and avoid version conflicts.
@@ -447,7 +452,7 @@ async function sendFriendAcceptedEmail({ to, displayName, username, friendDispla
 //
 // The script never calls this with both totals 0 — see its comment on why a
 // "nothing happened" email is worse than no email.
-async function sendWeeklyDigestEmail({ to, displayName, username, totalReviews, totalRatings, byType, friendCount, friends = [] }) {
+async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalReviews, totalRatings, byType, friendCount, friends = [], suggestions = [] }) {
   // Six kinds, not four media types: a whole TV show and one season of it
   // are different news, and so are a book and a whole series. See
   // reviewKind in scripts/send-weekly-digest.js, and the Review.seasonNumber
@@ -574,6 +579,37 @@ async function sendWeeklyDigestEmail({ to, displayName, username, totalReviews, 
        }).join('')}`
     : '';
 
+  // ── People you might know ────────────────────────────────────────────
+  // Gated on a shared friend by scripts/send-weekly-digest.js, so every
+  // name here has one and the line can say so without checking again.
+  //
+  // Each row carries its own dismiss link. The token encodes (reader,
+  // suggested) and nothing else, so it works from the inbox without a
+  // session and cannot be replayed as one — see signSuggestionDismissToken.
+  // 'Not interested' is set small and grey on purpose: it has to be
+  // findable without competing with the name it sits under.
+  const suggestionsHtml = suggestions.length
+    ? `<div style="height:8px;"></div>
+       <p style="margin:0 0 10px;font-family:Georgia,serif;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#8A7B63;">People you might know</p>
+       ${suggestions.map(sg => {
+          const why = [`${plural(sg.mutualFriends, 'mutual friend', 'mutual friends')}`];
+          if (sg.recentReviews) why.push(`${plural(sg.recentReviews, 'review', 'reviews')} this week`);
+          else if (sg.totalReviews) why.push(`${plural(sg.totalReviews, 'review', 'reviews')} in all`);
+          const dismiss = userId
+            ? `${API_URL}/friends/suggestions/dismiss?token=${encodeURIComponent(signSuggestionDismissToken(userId, sg.id))}`
+            : null;
+          return `<p style="margin:0 0 4px;font-size:15px;color:#1C1710;line-height:1.5;">
+                    <a href="${escapeHtml(`${SITE_URL}/profile.html?username=${encodeURIComponent(sg.username)}`)}"
+                       style="color:#1C1710;text-decoration:none;font-weight:bold;">${escapeHtml(sg.displayName)}</a>
+                    <span style="color:#8A7B63;"> — ${escapeHtml(why.join(' \u00b7 '))}</span>
+                  </p>
+                  <p style="margin:0 0 14px;font-size:11px;line-height:1.6;color:#A3957C;">
+                    <a href="${escapeHtml(`${SITE_URL}/profile.html?username=${encodeURIComponent(sg.username)}`)}" style="color:#C8832A;text-decoration:underline;">Add friend</a>
+                    ${dismiss ? `<span style="color:#C4B79E;"> \u00b7 </span><a href="${escapeHtml(dismiss)}" style="color:#A3957C;text-decoration:underline;">Not interested</a>` : ''}
+                  </p>`;
+       }).join('')}`
+    : '';
+
   // "friends" is the whole premise of the digest, so say how many are
   // behind the number — the same total reads very differently depending on
   // whether it came from 2 people or 30.
@@ -587,7 +623,8 @@ async function sendWeeklyDigestEmail({ to, displayName, username, totalReviews, 
         : ''}.
     </p>
     ${breakdown}
-    ${friendsHtml}`;
+    ${friendsHtml}
+    ${suggestionsHtml}`;
 
   const html = buildEmailHtml({
     title: 'Your friends last week — Is It (Still) Good',
