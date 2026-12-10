@@ -120,6 +120,11 @@ async function main() {
             parentId: parent.id,
             seasonNumber: n,
             genres,
+            // Season poster, or the show's if TMDB has none for this season.
+            // Without this the season page renders a placeholder even though
+            // the artwork was in the response we already made.
+            imageUrl: season.imageUrl || detail.imageUrl || null,
+            description: season.description || null,
             excludedCast,
             cast: guestCastData.cast,
             castOrder: guestCastData.castOrder,

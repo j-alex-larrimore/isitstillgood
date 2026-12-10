@@ -98,6 +98,9 @@ async function main() {
             verified: true,
             parentId: parent.id,
             seasonNumber: n,
+            // Season poster, or the show's if TMDB has none for this season.
+            imageUrl: season.imageUrl || detail.imageUrl || null,
+            description: season.description || null,
             genres,
             excludedCast,
             cast: guestCastData.cast,

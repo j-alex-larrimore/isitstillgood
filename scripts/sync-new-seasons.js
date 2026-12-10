@@ -27,7 +27,10 @@ async function main() {
   const shows = await prisma.mediaItem.findMany({
     where: { mediaType: 'TV_SHOW', parentId: null, tmdbId: { not: null } },
     select: {
-      id: true, title: true, tmdbId: true, genres: true,
+      // imageUrl is selected for the season-poster fallback below — without
+      // it, show.imageUrl is undefined and the fallback silently does
+      // nothing rather than failing.
+      id: true, title: true, tmdbId: true, genres: true, imageUrl: true,
       cast: { select: { name: true } },
       seasonEntries: { select: { seasonNumber: true } },
     },
@@ -68,6 +71,11 @@ async function main() {
                 parentId: show.id,
                 seasonNumber: n,
                 genres: show.genres,
+                // Season poster, or the show's if TMDB has none for this
+                // season. This script is what created VisionQuest — Season 1
+                // with a null imageUrl.
+                imageUrl: season.imageUrl || show.imageUrl || null,
+                description: season.description || null,
                 excludedCast,
                 cast: guestCastData.cast,
                 castOrder: guestCastData.castOrder,

@@ -179,6 +179,14 @@ async function getTvSeasonCast(id, seasonNumber, token = process.env.TMDB_READ_A
   return {
     releaseYear: (data.air_date || '').split('-')[0] || null,
     cast: (data.credits?.cast || []).slice(0, 20).map(c => c.name),
+    // The season's own poster and synopsis arrive in this same response and
+    // used to be dropped on the floor, which is why 20,542 of 25,410 season
+    // rows (80.8%) had no image and showed the placeholder on their page.
+    // Every caller that creates a season row now stores these; a season
+    // with no poster of its own falls back to the parent show's, which is
+    // what scripts/backfill-tv-seasons.js has always done.
+    imageUrl: data.poster_path ? `https://image.tmdb.org/t/p/w500${data.poster_path}` : null,
+    description: data.overview || null,
   };
 }
 
