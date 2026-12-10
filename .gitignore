@@ -19,3 +19,6 @@ _*.html
 
 # Written by scripts/tag-holidays.js on every run
 scripts/holiday-tag-report.txt
+
+# Dry-run transcripts from the sync scripts, kept while deciding a backfill
+scripts/tmp-*.txt

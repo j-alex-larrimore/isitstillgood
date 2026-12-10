@@ -33,11 +33,28 @@
 //
 // verified:true — auto-publish, matching the movie/TV/book syncs' choice.
 //
-// Usage: node scripts/sync-new-games.js [--dry-run] [--lookback-days=N]
+// Usage: node scripts/sync-new-games.js [--dry-run]
+//                                       [--lookback-days=N]
+//                                       [--rating-count-floor=N]
 //
-// --lookback-days widens pass 1 for a one-off historical backfill, e.g.
-// --lookback-days=4000 to sweep roughly the last decade. The weekly job
-// leaves it alone and takes the trailing year.
+// Both overrides exist for one-off historical backfills; the weekly job
+// passes neither and takes the trailing year at the floor below.
+//
+// They belong together, because rating_count means different things at
+// different ages. A game released last month sitting at 5 ratings is new and
+// still climbing. A 2017 game STILL at 5 nine years later is obscure — it
+// had a decade to accumulate and did not. So a floor tuned for recent
+// releases is too low for a wide sweep, and widening the window without
+// raising the floor drags in the long tail of everything ever shipped:
+//
+//     --lookback-days=4000, floor   5    5397 candidates
+//                           floor  10    3285
+//                           floor  25    1623
+//                           floor  50     909
+//                           floor 100     505
+//
+// e.g. --lookback-days=4000 --rating-count-floor=50 for the last decade's
+// reasonably-played games.
 require('dotenv').config();
 const prisma = require('../src/lib/prisma');
 const { slugify, uniqueSlug, normalizeGameGenres, findDuplicate } = require('../src/lib/mediaHelpers');
@@ -60,13 +77,44 @@ const RATING_COUNT_FLOOR = 5;
 const HYPES_FLOOR = 5;          // upcoming games — hype accrues more slowly pre-release than ratings do after it
 const LOOKBACK_DAYS = 365;      // pass 1's trailing sweep; see the header
 
+/* Edition and bundle variants are not separate games. Adding "Baldur's Gate
+   3: Digital Deluxe Edition" next to Baldur's Gate 3 splits one game's
+   ratings across two pages, and findDuplicate cannot catch it — the titles
+   genuinely differ, so it is a title rule or nothing.
+
+   The variant word has to follow a separator (": ", " - ", " – ", or a
+   bracket), which is what distinguishes "Persona 5 Royal: Limited Edition"
+   from a game whose own name merely ends that way. "Just Dance 2023 Edition"
+   and "Dr Livesey Rom and Death Edition" are the real names of those
+   releases, not variants of a base title, and are left alone. \b keeps
+   "edition" from matching inside "Expedition" (Expeditions: Viking,
+   Curious Expedition 2, Clair Obscur: Expedition 33).
+
+   Measured on the decade-wide sweep: 37 of 2500 candidates matched, all of
+   them genuine variants. */
+const VARIANT_RE = /(?:[:–—-]\s*|\()[^:()]*\b(?:edition|bundle|season pass|pack|upgrade|dlc)\b\s*\)?$/i;
+
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function dateStr(d) { return d.toISOString().split('T')[0]; }
 
 async function importCandidates(candidates, dryRun, results) {
   for (const g of candidates) {
     try {
-      const duplicate = await findDuplicate({ title: g.title, mediaType: 'VIDEO_GAME', releaseYear: g.releaseYear });
+      if (VARIANT_RE.test(g.title)) {
+        console.log(`⚠ "${g.title}" — edition/bundle variant, skipping`);
+        results.variants.push(g.title);
+        continue;
+      }
+
+      // igdbId first — findDuplicate checks it ahead of the title and it is
+      // the only key that survives the two ways the title check fails here.
+      // Punctuation: IGDB returns "NieR:Automata", the catalogue holds
+      // "NieR: Automata", and the title check is an exact match. Year drift:
+      // IGDB reports a game's newest release date, so Valheim came back as
+      // 2026 against a 2021 row and Golf With Your Friends as 2020 against
+      // 2016, both outside the ±2-year window. Every one of the 8652 games
+      // already stored has its IGDB id, so this costs nothing.
+      const duplicate = await findDuplicate({ title: g.title, mediaType: 'VIDEO_GAME', releaseYear: g.releaseYear, igdbId: g.igdbId });
       if (duplicate) {
         console.log(`⚠ "${g.title}" — already in database (${duplicate.slug}), skipping`);
         results.skipped.push(g.title);
@@ -110,7 +158,7 @@ async function importCandidates(candidates, dryRun, results) {
 
 async function main() {
   const dryRun = process.argv.includes('--dry-run');
-  const results = { added: [], skipped: [], failed: [] };
+  const results = { added: [], skipped: [], variants: [], failed: [] };
 
   const lookbackArg = process.argv.find(a => a.startsWith('--lookback-days='));
   const lookback = lookbackArg ? parseInt(lookbackArg.split('=')[1], 10) : LOOKBACK_DAYS;
@@ -119,10 +167,17 @@ async function main() {
     process.exit(1);
   }
 
+  const floorArg = process.argv.find(a => a.startsWith('--rating-count-floor='));
+  const floor = floorArg ? parseInt(floorArg.split('=')[1], 10) : RATING_COUNT_FLOOR;
+  if (!Number.isInteger(floor) || floor < 1) {
+    console.error('--rating-count-floor must be a positive integer');
+    process.exit(1);
+  }
+
   const until = new Date();
   const since = new Date(until.getTime() - lookback * 24 * 60 * 60 * 1000);
-  console.log(`Released sweep (${dateStr(since)} to ${dateStr(until)}, ${lookback} days), rating_count >= ${RATING_COUNT_FLOOR}...`);
-  const recent = await discoverNewGames({ sinceDate: dateStr(since), untilDate: dateStr(until), ratingCountFloor: RATING_COUNT_FLOOR });
+  console.log(`Released sweep (${dateStr(since)} to ${dateStr(until)}, ${lookback} days), rating_count >= ${floor}...`);
+  const recent = await discoverNewGames({ sinceDate: dateStr(since), untilDate: dateStr(until), ratingCountFloor: floor });
   console.log(`Found ${recent.length} candidate(s).\n`);
   await importCandidates(recent, dryRun, results);
 
@@ -132,7 +187,7 @@ async function main() {
   console.log(`Found ${upcoming.length} candidate(s).\n`);
   await importCandidates(upcoming, dryRun, results);
 
-  console.log(`\nDone. Added ${results.added.length}, skipped ${results.skipped.length}, failed ${results.failed.length}.`);
+  console.log(`\nDone. Added ${results.added.length}, skipped ${results.skipped.length}, edition variants ${results.variants.length}, failed ${results.failed.length}.`);
   if (results.failed.length) {
     console.log('\nFailures:');
     for (const f of results.failed) console.log(`  - ${f.title}: ${f.error}`);
