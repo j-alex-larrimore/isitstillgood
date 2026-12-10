@@ -27,6 +27,16 @@ async function requireAuth(req, res, next) {
 
     const payload = jwt.verify(token, process.env.JWT_SECRET);
 
+    // Only an ACCESS token authenticates a request. Without this check any
+    // JWT signed with JWT_SECRET whose sub names a real user would open a
+    // session — including the long-lived, single-purpose tokens that travel
+    // in email links, where they end up in browser history, Referer headers
+    // and proxy logs. signAccessToken has always set type:'access', so this
+    // rejects nothing that was ever valid.
+    if (payload.type !== 'access') {
+      return res.status(401).json({ error: 'Invalid token' });
+    }
+
     // Attach lean user object — re-fetch only what we need
     const user = await prisma.user.findUnique({
       where: { id: payload.sub },
@@ -64,6 +74,9 @@ async function optionalAuth(req, res, next) {
     if (!token) return next();
 
     const payload = jwt.verify(token, process.env.JWT_SECRET);
+    // Same gate as requireAuth — a non-access token means logged-out here,
+    // not an error, since this route works either way.
+    if (payload.type !== 'access') { req.user = null; return next(); }
     const user = await prisma.user.findUnique({
       where: { id: payload.sub },
       select: { id: true, username: true, displayName: true, avatarUrl: true, canceledAt: true },
