@@ -592,9 +592,15 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
     ? `<div style="height:8px;"></div>
        <p style="margin:0 0 10px;font-family:Georgia,serif;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#8A7B63;">People you might know</p>
        ${suggestions.map(sg => {
+          // Mutual friends first (it is the gate, so it is always true),
+          // then this week's writing if there is any, then the size of
+          // their catalogue. Ratings rather than written reviews on that
+          // last one: it counts everything they have scored, which is the
+          // honest measure of how much a stranger would get from following
+          // them. Annie writes up 23 titles but has rated 64.
           const why = [`${plural(sg.mutualFriends, 'mutual friend', 'mutual friends')}`];
           if (sg.recentReviews) why.push(`${plural(sg.recentReviews, 'review', 'reviews')} this week`);
-          else if (sg.totalReviews) why.push(`${plural(sg.totalReviews, 'review', 'reviews')} in all`);
+          if (sg.totalRatings)  why.push(`${plural(sg.totalRatings, 'rating', 'ratings')}`);
           const dismiss = userId
             ? `${API_URL}/friends/suggestions/dismiss?token=${encodeURIComponent(signSuggestionDismissToken(userId, sg.id))}`
             : null;

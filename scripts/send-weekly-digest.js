@@ -179,7 +179,7 @@ async function main() {
   // sure everyone sees somebody. An email is uninvited, so it holds a
   // higher bar: no mutual friend, no suggestion, even if that means sending
   // a digest with no suggestions at all.
-  const [allFriendships, allDismissals, suggestable, writtenTotals, writtenRecent] = await Promise.all([
+  const [allFriendships, allDismissals, suggestable, writtenTotals, writtenRecent, ratedTotals] = await Promise.all([
     prisma.friendship.findMany({ select: { initiatorId: true, receiverId: true, status: true } }),
     prisma.suggestionDismissal.findMany({ select: { userId: true, dismissedId: true } }),
     prisma.user.findMany({
@@ -202,10 +202,21 @@ async function main() {
       },
       _count: { _all: true },
     }),
+    // Everything they have rated, text or not — every Review row carries a
+    // 1-10 score, so this is the size of someone's catalogue rather than
+    // how much of it they wrote up. It is the more useful thing to show a
+    // stranger: Annie has 23 written reviews against 64 rated titles, and
+    // the 64 is what says whether following her is worth it.
+    prisma.review.groupBy({
+      by: ['userId'],
+      where: { visibility: 'PUBLIC', hiddenFromFeed: false },
+      _count: { _all: true },
+    }),
   ]);
 
   const totalWritten  = new Map(writtenTotals.map(r => [r.userId, r._count._all]));
   const recentWritten = new Map(writtenRecent.map(r => [r.userId, r._count._all]));
+  const totalRated    = new Map(ratedTotals.map(r => [r.userId, r._count._all]));
   const dismissedBy   = new Map();
   for (const d of allDismissals) {
     if (!dismissedBy.has(d.userId)) dismissedBy.set(d.userId, new Set());
@@ -248,6 +259,7 @@ async function main() {
         mutualFriends: mutual,
         recentReviews: recentWritten.get(c.id) || 0,
         totalReviews:  totalWritten.get(c.id)  || 0,
+        totalRatings:  totalRated.get(c.id)    || 0,
       });
     }
     return out.sort((a, b) =>
@@ -407,7 +419,7 @@ async function main() {
         + byType.map(t => `${t.kind}:${t.reviews}w/${t.ratings}r`).join(' ');
       if (dryRun) {
         const sugg = suggestions.length
-          ? suggestions.map(x => `${x.username}(m${x.mutualFriends}/w${x.recentReviews}/t${x.totalReviews})`).join(' ')
+          ? suggestions.map(x => `${x.username}(m${x.mutualFriends}/w${x.recentReviews}/t${x.totalReviews}/r${x.totalRatings})`).join(' ')
           : 'none';
         console.log(`+ ${user.username} <${user.email}> — ${summary} from ${friends.length} friend(s) | suggest: ${sugg}`);
         stats.sent++;
