@@ -601,9 +601,20 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
           const why = [`${plural(sg.mutualFriends, 'mutual friend', 'mutual friends')}`];
           if (sg.recentReviews) why.push(`${plural(sg.recentReviews, 'review', 'reviews')} this week`);
           if (sg.totalRatings)  why.push(`${plural(sg.totalRatings, 'rating', 'ratings')}`);
-          const dismiss = userId
-            ? `${API_URL}/friends/suggestions/dismiss?token=${encodeURIComponent(signSuggestionDismissToken(userId, sg.id))}`
-            : null;
+          // Signing needs JWT_SECRET. If it is absent the dismiss link is the
+          // only thing that should be lost, not the whole digest: this threw
+          // for every recipient once (Sent 0, failed 11) because the workflow
+          // env had no JWT_SECRET, and a suggestion row with no opt-out is
+          // still worth sending. The workflow now guards the secret up front,
+          // so reaching the catch means something unexpected.
+          let dismiss = null;
+          if (userId) {
+            try {
+              dismiss = `${API_URL}/friends/suggestions/dismiss?token=${encodeURIComponent(signSuggestionDismissToken(userId, sg.id))}`;
+            } catch (err) {
+              console.warn(`  ! dismiss link omitted for ${sg.username}: ${err.message}`);
+            }
+          }
           return `<p style="margin:0 0 4px;font-size:15px;color:#1C1710;line-height:1.5;">
                     <a href="${escapeHtml(`${SITE_URL}/profile.html?username=${encodeURIComponent(sg.username)}`)}"
                        style="color:#1C1710;text-decoration:none;font-weight:bold;">${escapeHtml(sg.displayName)}</a>
