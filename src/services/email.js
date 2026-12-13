@@ -599,7 +599,7 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
           // honest measure of how much a stranger would get from following
           // them. Annie writes up 23 titles but has rated 64.
           const why = [`${plural(sg.mutualFriends, 'mutual friend', 'mutual friends')}`];
-          if (sg.recentReviews) why.push(`${plural(sg.recentReviews, 'review', 'reviews')} this week`);
+          if (sg.recentReviews) why.push(`${plural(sg.recentReviews, 'review', 'reviews')} recently`);
           if (sg.totalRatings)  why.push(`${plural(sg.totalRatings, 'rating', 'ratings')}`);
           // Signing needs JWT_SECRET. If it is absent the dismiss link is the
           // only thing that should be lost, not the whole digest: this threw

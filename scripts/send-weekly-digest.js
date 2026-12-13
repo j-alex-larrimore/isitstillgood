@@ -120,6 +120,14 @@ const MAX_SUGGESTIONS_IN_EMAIL = 3;
 // repo's scheduler actually exhibits.
 const MIN_RESEND_MS = 6 * 24 * 60 * 60 * 1000;
 
+// How far back a suggested person's activity still counts as "recent" on
+// their suggestion row. Wider than a week on purpose: this is a reason to
+// follow somebody, not a report of a window, and a reader does not care
+// whether the reviews landed six days ago or nine. At seven days a genuinely
+// active user who happened to post last weekend showed up with no activity
+// at all, which is the opposite of the point.
+const SUGGEST_RECENT_MS = 14 * 24 * 60 * 60 * 1000;
+
 // ── One-off: reviews the 2026-12-12 digest already reported ────────────
 // That send covered Dec 5 → Dec 12 and told 11 people about these four. It
 // missed everything else, because the window closed at midnight while the
@@ -189,11 +197,12 @@ async function main() {
   const defaultSince = new Date(until.getTime() - 7 * 24 * 60 * 60 * 1000);
 
   // A reader who has never been sent one has no mark to carry forward, so
-  // they get a trailing week. The same span is used for the "this week"
-  // figure on friend suggestions, which is a shared precomputed count and
+  // they get a trailing week.
+  //
+  // Friend suggestions count activity over their own, wider span, and it is
   // deliberately NOT per-reader: it describes the suggested person's own
-  // recent activity, not anything about the window the reader is being sent.
-  const since = defaultSince;
+  // recent activity, not the window the reader is being sent.
+  const suggestSince = new Date(until.getTime() - SUGGEST_RECENT_MS);
 
   console.log(`Run at: ${until.toISOString()} (default window from ${defaultSince.toISOString()})`);
   if (until < SUPPRESS_BEFORE && ALREADY_REPORTED.length) {
@@ -245,7 +254,7 @@ async function main() {
       by: ['userId'],
       where: {
         visibility: 'PUBLIC', hiddenFromFeed: false, reviewText: { not: null },
-        updatedAt: { gte: since, lt: until },
+        updatedAt: { gte: suggestSince, lt: until },
       },
       _count: { _all: true },
     }),
