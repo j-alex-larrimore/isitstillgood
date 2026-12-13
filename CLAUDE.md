@@ -136,15 +136,66 @@ secrets (for the scheduled job).
 ## Deploy flow
 
 Push to `main` on GitHub → Railway auto-deploys (`npm ci && npm start`,
-`postinstall` runs `prisma generate`). Nothing else is automatic — schema
-changes need two manual steps:
+`postinstall` runs `prisma generate`).
 
-1. Locally: `npm run db:migrate` (creates a migration file, prompts for a
-   name) → commit `prisma/migrations/` and push.
-2. In Railway, migrations do **not** run automatically on deploy. If a
-   deploy needs new tables/columns, temporarily set the service's start
-   command to `npm run db:migrate:prod && node src/server.js`, let it
-   redeploy once, then change it back to `node src/server.js`.
+**Schema changes reach production automatically.** The Railway service has a
+pre-deploy command set to `npx prisma db push`, so every deploy syncs
+`prisma/schema.prisma` straight into the database. There is no manual step and
+no gate: editing the schema and pushing to `main` is enough to alter
+production. (This file claimed the opposite until 2026-12-13 — that migrations
+do not run on deploy and you must temporarily change the start command. That
+was wrong, and following it meant doing by hand what the deploy had already
+done.)
+
+Three things follow, all worth knowing before touching the schema:
+
+- **`db push` writes nothing to `_prisma_migrations`**, so the migration files
+  are not a record of how production got its current shape. 7 of the 34 rows
+  in that table applied zero SQL — they were back-filled with
+  `prisma migrate resolve --applied` after the schema had already been pushed
+  — and two rows (`20260319161548_initial`,
+  `20260709162014_add_media_verified_flag`) have no folder in
+  `prisma/migrations` at all. `migrate status` reports clean and the schema
+  genuinely matches, but the history is partly retrofitted.
+- **A destructive change fails the deploy rather than applying.** `db push`
+  refuses to drop a column or table without `--accept-data-loss`, and a field
+  rename is modelled as drop + add — so renaming anything stops deploys until
+  somebody intervenes. Do not resolve that by adding the flag; on this schema
+  it drops real data.
+- **A rewrite of a large table can exhaust the volume.** `MediaItem` is ~72k
+  rows and this database has crash-looped on a full disk before.
+
+Still generate a migration for every schema change — but **not with
+`npm run db:migrate`**. That is `prisma migrate dev`, and local `.env` points
+`DATABASE_URL` at production, so it would run against live data: `migrate dev`
+builds a shadow database, compares history it will find retrofitted (above),
+and on drift offers to **reset the database**. There is no dev database here
+for it to be safe against.
+
+Write the migration without touching the database instead:
+
+```bash
+npx prisma migrate diff \
+  --from-schema-datasource prisma/schema.prisma \
+  --to-schema-datamodel prisma/schema.prisma \
+  --script
+```
+
+That prints the SQL to get production to what `schema.prisma` says, and reads
+nothing but the schema. Save it as
+`prisma/migrations/<timestamp>_<name>/migration.sql`, read it for anything
+destructive, and commit it. `npx prisma migrate deploy` applies it; the
+pre-deploy `db push` would reach the same end state anyway, but the committed
+file is what gives the next change a trustworthy base. Never point
+`--shadow-database-url` at production.
+
+**Worth changing, not done:** set the pre-deploy command to
+`npx prisma migrate deploy` instead. It applies only committed migrations,
+records them, no-ops when nothing is pending, and fails loudly instead of
+improvising from whatever `schema.prisma` happens to say. Checked 2026-12-13
+and safe to switch: no drift between schema and database, nothing pending, and
+the two rolled-back rows (`add_badges`, `email_digest_prefs`) are already
+resolved, so they would not block it.
 
 Database backups run daily via `.github/workflows/database-backup.yml`
 (`pg_dump` → gzip → Backblaze B2, 30-day retention). This is already working;
