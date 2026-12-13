@@ -141,7 +141,10 @@ const ALREADY_REPORTED = [
   'cmxgk3j2z07rk4dmpx9kyfpc6', // Battle Brothers
   'cmxgvkhwm07td4dmps27cnu89', // VisionQuest — Season 1
 ];
-const SUPPRESS_BEFORE = new Date('2026-12-20T00:00:00.000Z');
+// Dec 21, not Dec 20: the run this suppression is for is the 12-19 09:00Z
+// slot, and this repo's scheduler has been seen 22.4h late. A Dec 20 expiry
+// would let a late run slip past it and report the four anyway.
+const SUPPRESS_BEFORE = new Date('2026-12-21T00:00:00.000Z');
 
 const MUTE_TYPE = {
   MOVIE: 'MOVIE', VIDEO_GAME: 'VIDEO_GAME',
