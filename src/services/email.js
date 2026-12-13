@@ -452,7 +452,7 @@ async function sendFriendAcceptedEmail({ to, displayName, username, friendDispla
 //
 // The script never calls this with both totals 0 — see its comment on why a
 // "nothing happened" email is worse than no email.
-async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalReviews, totalRatings, byType, friendCount, friends = [], suggestions = [] }) {
+async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalReviews, totalRatings, byType, friendCount, friends = [], suggestions = [], subjectPrefix = '' }) {
   // Six kinds, not four media types: a whole TV show and one season of it
   // are different news, and so are a book and a whole series. See
   // reviewKind in scripts/send-weekly-digest.js, and the Review.seasonNumber
@@ -663,7 +663,10 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
   if (totalRatings) subjParts.push(plural(totalRatings, 'rating', 'ratings'));
   return sendEmail({
     to,
-    subject: `Your friends added ${subjParts.join(' and ')} last week`,
+    // subjectPrefix exists for a resend that must not be mistaken for the
+    // email it corrects. Two digests five hours apart whose subjects differ
+    // only by a number read as a duplicate and get ignored.
+    subject: `${subjectPrefix}Your friends added ${subjParts.join(' and ')} last week`,
     html,
   });
 }

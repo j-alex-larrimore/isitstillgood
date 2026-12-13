@@ -235,6 +235,13 @@ model User {
   // about games" — so the digest script treats an all-muted user as having
   // nothing to report rather than as unsubscribed.
   digestMutedTypes     MediaType[] @default([])
+  // High-water mark: the end of the window the last digest actually covered,
+  // set only after a successful send. The window runs from here to "now", so
+  // consecutive emails abut exactly however late the cron fires, and nothing
+  // written between a window closing and the email leaving is orphaned. Null
+  // means "never sent" and falls back to a trailing 7 days. Also the
+  // send-once guard: a re-run inside MIN_RESEND_DAYS is a no-op.
+  lastDigestSentAt     DateTime?
   isVerified      Boolean   @default(false)
   isAdmin         Boolean   @default(false)
   passwordHash    String?

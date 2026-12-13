@@ -114,6 +114,35 @@ const MAX_GENRES_PER_FRIEND = 4;
 // list is a nudge, not a browse page — friends.html has the full ranking.
 const MAX_SUGGESTIONS_IN_EMAIL = 3;
 
+// How recently a reader must have been sent one before a re-run refuses to
+// send again. Six rather than seven so a cron that drifts an hour early is
+// not mistaken for a double send, and well under the 8–17h lateness this
+// repo's scheduler actually exhibits.
+const MIN_RESEND_MS = 6 * 24 * 60 * 60 * 1000;
+
+// ── One-off: reviews the 2026-12-12 digest already reported ────────────
+// That send covered Dec 5 → Dec 12 and told 11 people about these four. It
+// missed everything else, because the window closed at midnight while the
+// email did not leave until 20:02Z — two of the owner's own reviews landed
+// 8 and 19 minutes inside the blind spot, and a second participant's reviews
+// sat a day before the window opened.
+//
+// The fix is to reach the next window back to Dec 4 so the missed activity
+// is recovered. These four would then be reported twice, which reads as a
+// duplicate email, so they are suppressed once.
+//
+// Self-expiring on purpose. After SUPPRESS_BEFORE the list is ignored, so a
+// stale constant can never quietly hide real activity from a later digest —
+// the failure mode of a permanent exclusion list is silent and this file has
+// already produced one silent failure.
+const ALREADY_REPORTED = [
+  'cmrwejpoq006jltgcelfnyv7n', // The Immortal Prince
+  'cmxddnxxw06dh4dmprz7lzipn', // The Chaos Crystal
+  'cmxgk3j2z07rk4dmpx9kyfpc6', // Battle Brothers
+  'cmxgvkhwm07td4dmps27cnu89', // VisionQuest — Season 1
+];
+const SUPPRESS_BEFORE = new Date('2026-12-20T00:00:00.000Z');
+
 const MUTE_TYPE = {
   MOVIE: 'MOVIE', VIDEO_GAME: 'VIDEO_GAME',
   TV_SHOW: 'TV_SHOW', TV_SEASON: 'TV_SHOW',
@@ -127,31 +156,46 @@ const SEND_GAP_MS = 600;
 
 async function main() {
   const dryRun = process.argv.includes('--dry-run');
+  const force  = process.argv.includes('--force');
+  const prefixArg = process.argv.find(a => a.startsWith('--subject-prefix='));
+  const subjectPrefix = prefixArg ? prefixArg.slice('--subject-prefix='.length) : '';
   const onlyArg = process.argv.find(a => a.startsWith('--only='));
   const only = onlyArg ? onlyArg.split('=')[1] : null;
 
-  // The seven days ending at the most recent UTC midnight — deliberately
-  // NOT a fixed Monday-to-Monday week.
+  // The window ends NOW and starts where this reader's last digest ended.
   //
-  // Tying the window to a weekday means the window and the cron have to
-  // agree, and they silently disagreed the moment the send day moved: a
-  // Saturday send reporting a Monday-to-Monday week is five days stale, and
-  // anything posted Tuesday to Friday stays invisible until the following
-  // email. Ending the window at the run instead makes the day of the week a
-  // pure scheduling choice — change the cron in
-  // .github/workflows/weekly-digest.yml and nothing here needs touching.
+  // It used to floor both ends to UTC midnight, to guarantee that
+  // consecutive windows abut even though a cron does not fire at a precise
+  // instant. That reasoning was right about the hazard and wrong about the
+  // fix, and it cost a real send. Flooring makes the window a function of
+  // the calendar rather than of what has actually been reported, so the
+  // hours between a window closing and the email leaving belong to no
+  // window at all. GitHub's scheduler on this repo runs 8–17 hours late
+  // (measured over 59 runs), so that gap is not theoretical: the first real
+  // digest went out at 20:02Z reporting a window that closed at 00:00Z, and
+  // six reviews written at 17:00Z — three hours BEFORE the email was sent —
+  // appeared in neither that email nor, without this change, any other.
   //
-  // This is still not a rolling window in the sense that would double-count:
-  // consecutive runs are exactly 7 days apart, so consecutive windows abut
-  // and never overlap. Flooring to midnight (rather than using "now") is
-  // what guarantees that, since a cron does not fire at a precise instant —
-  // two runs 7 days and 40 seconds apart would otherwise leave a 40-second
-  // hole, and reviews falling in it would be reported by neither email.
+  // A per-reader high-water mark fixes it properly. lastDigestSentAt is the
+  // end of the window the last successful email covered, so the next window
+  // picks up exactly there and runs to the moment of sending. Windows abut
+  // by construction, with no dependence on the cron being punctual or even
+  // on the right day, and nothing can fall between two of them. The cost is
+  // one column; see the guard below for the other thing it buys.
   const until = new Date();
-  until.setUTCHours(0, 0, 0, 0);
-  const since = new Date(until.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const defaultSince = new Date(until.getTime() - 7 * 24 * 60 * 60 * 1000);
 
-  console.log(`Week counted: ${since.toISOString()} → ${until.toISOString()}`);
+  // A reader who has never been sent one has no mark to carry forward, so
+  // they get a trailing week. The same span is used for the "this week"
+  // figure on friend suggestions, which is a shared precomputed count and
+  // deliberately NOT per-reader: it describes the suggested person's own
+  // recent activity, not anything about the window the reader is being sent.
+  const since = defaultSince;
+
+  console.log(`Run at: ${until.toISOString()} (default window from ${defaultSince.toISOString()})`);
+  if (until < SUPPRESS_BEFORE && ALREADY_REPORTED.length) {
+    console.log(`Suppressing ${ALREADY_REPORTED.length} review(s) already reported by the 2026-12-12 send.`);
+  }
   if (dryRun) console.log('DRY RUN — no email will be sent.\n');
 
   const recipients = await prisma.user.findMany({
@@ -163,7 +207,7 @@ async function main() {
     },
     select: {
       id: true, email: true, username: true, displayName: true,
-      digestMutedTypes: true,
+      digestMutedTypes: true, lastDigestSentAt: true,
     },
   });
   console.log(`${recipients.length} user(s) have the digest enabled.\n`);
@@ -273,10 +317,26 @@ async function main() {
     ).slice(0, MAX_SUGGESTIONS_IN_EMAIL);
   }
 
-  const stats = { sent: 0, noFriends: 0, nothingToReport: 0, allMuted: 0, failed: 0 };
+  const stats = { sent: 0, noFriends: 0, nothingToReport: 0, allMuted: 0, tooSoon: 0, failed: 0 };
 
   for (const user of recipients) {
     try {
+      // This reader's window: from wherever their last digest finished, to
+      // now. Null means they have never had one, so fall back to a week.
+      const userSince = user.lastDigestSentAt || defaultSince;
+
+      // Send-once guard. Without it, any re-run — a retry, a double
+      // dispatch, GitHub's own re-run button, a cron that fires twice —
+      // delivers a second copy of the same email to real people, which
+      // reads as sloppiness rather than as a bug. --force is for deliberate
+      // resends and says so in the log.
+      if (!force && user.lastDigestSentAt &&
+          until.getTime() - user.lastDigestSentAt.getTime() < MIN_RESEND_MS) {
+        const hrs = Math.round((until - user.lastDigestSentAt) / 3600000);
+        console.log(`· ${user.username} — sent ${hrs}h ago, skipping (--force overrides)`);
+        stats.tooSoon++;
+        continue;
+      }
       // Friendship is symmetric but stored directionally, so a friend is
       // the OTHER side of any ACCEPTED row this user appears in.
       const friendships = await prisma.friendship.findMany({
@@ -313,7 +373,10 @@ async function main() {
         // textless row whose rating changed counts as a rating. A row can
         // count in two different weeks — rated in one, written up in
         // another — which is right, because both were real activity.
-        updatedAt: { gte: since, lt: until },
+        updatedAt: { gte: userSince, lt: until },
+        ...(until < SUPPRESS_BEFORE && ALREADY_REPORTED.length
+          ? { id: { notIn: ALREADY_REPORTED } }
+          : {}),
         visibility: { in: ['PUBLIC', 'FRIENDS_ONLY'] },
         hiddenFromFeed: false,
       };
@@ -421,7 +484,7 @@ async function main() {
         const sugg = suggestions.length
           ? suggestions.map(x => `${x.username}(m${x.mutualFriends}/w${x.recentReviews}/t${x.totalReviews}/r${x.totalRatings})`).join(' ')
           : 'none';
-        console.log(`+ ${user.username} <${user.email}> — ${summary} from ${friends.length} friend(s) | suggest: ${sugg}`);
+        console.log(`+ ${user.username} <${user.email}> — ${summary} from ${friends.length} friend(s) | window from ${userSince.toISOString()} | suggest: ${sugg}`);
         stats.sent++;
         continue;
       }
@@ -437,6 +500,16 @@ async function main() {
         friends,
         userId: user.id,
         suggestions,
+        subjectPrefix,
+      });
+      // Only now, and only for this reader: the mark means "an email
+      // covering up to here was really delivered". Writing it before the
+      // send would silently swallow the window on a Resend failure, and
+      // writing it for everyone at the end would claim coverage for the
+      // recipients that threw.
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { lastDigestSentAt: until },
       });
       console.log(`✓ ${user.username} — ${summary}`);
       stats.sent++;
@@ -453,6 +526,7 @@ async function main() {
   console.log(`  skipped, no friends yet   : ${stats.noFriends}`);
   console.log(`  skipped, quiet week       : ${stats.nothingToReport}`);
   console.log(`  skipped, all types muted  : ${stats.allMuted}`);
+  console.log(`  skipped, sent too recently: ${stats.tooSoon}`);
   console.log(`  failed                    : ${stats.failed}`);
 }
 
