@@ -17,6 +17,33 @@ const SITE_URL = process.env.CLIENT_URL || 'https://isitstillgood.com';
 // a new required var for a URL that's already fixed in practice.
 const API_URL = process.env.API_URL || 'https://api.isitstillgood.com/api';
 
+// ─── Campaign tagging ─────────────────────────────────────────────────────
+// analytics.js reads utm_* off the landing URL and posts them to
+// /api/visits, and that beacon is the ONLY place an email click can be seen:
+// VisitLog records a sessionId but no user id, by design. Until this existed
+// the digest's links carried nothing, so "did anyone click yesterday's
+// email?" had no answer in the data — a visit from the digest and a visit
+// from someone typing the address in were the same row.
+//
+// Deliberately NOT applied to the suggestion dismiss link. That one points at
+// the API, which does the work and then redirects to friends.html, so the
+// parameters would be stripped before any page could report them — and it
+// already writes a SuggestionDismissal row, which is a harder record than a
+// beacon anyway.
+//
+// Note this does not touch the existing ref=digest parameter on browse links:
+// that one is read by browse.html (isShareLink) to change how the page
+// behaves, so it is UI state, not analytics, and removing it would change the
+// page a reader lands on.
+function campaignUrl(url, { source, campaign, content }) {
+  const u = new URL(url);
+  u.searchParams.set('utm_source', source);
+  u.searchParams.set('utm_medium', 'email');
+  u.searchParams.set('utm_campaign', campaign);
+  if (content) u.searchParams.set('utm_content', content);
+  return u.toString();
+}
+
 // Only the digest uses this, to mint the per-suggestion "not interested"
 // links. Required lazily-safe: lib/tokens pulls in lib/prisma, which is a
 // shared singleton this process already has.
@@ -208,15 +235,21 @@ function prefsUrl(username) {
 // Kept on one line: the footer is interpolated straight into a <p>, so a
 // newline before the anchor renders as a space and leaves the full stop
 // floating away from the link text ("preferences ." in the rendered mail).
-function optOutFooter(username, what = 'these emails') {
-  return `You're getting this because ${what} are on for your account. <a href="${prefsUrl(username)}" style="color:#C8832A;text-decoration:underline;">Change your email preferences</a>.`;
+function optOutFooter(username, what = 'these emails', tag = u => u) {
+  return `You're getting this because ${what} are on for your account. <a href="${tag(prefsUrl(username), 'prefs')}" style="color:#C8832A;text-decoration:underline;">Change your email preferences</a>.`;
 }
 
 // ─── Shared transactional-email shell ─────────────────────────────────────
 // Same visual language as the invite email above — pulled out here since the
 // verification/email-change notices below need the same header/footer/CTA
 // chrome three separate times.
-function buildEmailHtml({ title, bodyHtml, ctaLabel, ctaUrl, footerNote }) {
+// ctaUrlDisplay exists only for the copy-this-link fallback: a tagged URL is
+// ~115 characters of utm_ in 11px monospace, which reads as marketing spam in
+// the one place the raw link is shown to a person. The button carries the
+// tagging; the line underneath stays short. A reader who copies that line by
+// hand arrives untagged, which is the right trade — it is a fallback, and an
+// unattributed visit is better than an email that looks like a mailshot.
+function buildEmailHtml({ title, bodyHtml, ctaLabel, ctaUrl, ctaUrlDisplay, footerNote }) {
   const ctaHtml = ctaUrl ? `
               <table cellpadding="0" cellspacing="0" style="margin:0 0 24px;">
                 <tr>
@@ -232,7 +265,7 @@ function buildEmailHtml({ title, bodyHtml, ctaLabel, ctaUrl, footerNote }) {
                 Or copy this link into your browser:
               </p>
               <p style="margin:0;font-size:11px;color:#C8832A;word-break:break-all;font-family:monospace;">
-                ${ctaUrl}
+                ${ctaUrlDisplay || ctaUrl}
               </p>` : '';
 
   return `
@@ -530,7 +563,14 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
     BOOK_SERIES: { type: 'BOOK' },
     VIDEO_GAME:  { type: 'VIDEO_GAME' },
   };
-  function browseUrl(forUsername, { genre, kind } = {}) {
+  // One campaign per send, dated, so a visit on Tuesday is attributed to
+  // Saturday's email instead of piling into one undated bucket. Taken from
+  // the send instant: a run straddling UTC midnight would split one send
+  // across two labels, which is cosmetic — utm_source still groups it.
+  const campaign = `weekly-digest-${new Date().toISOString().slice(0, 10)}`;
+  const tag = (url, content) => campaignUrl(url, { source: 'digest', campaign, content });
+
+  function browseUrl(forUsername, { genre, kind, content } = {}) {
     const qp = new URLSearchParams({
       ref: 'digest',
       reviewedBy: forUsername,
@@ -538,7 +578,7 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
     });
     if (genre) qp.set('genre', genre);
     for (const [k, v] of Object.entries(KIND_TO_BROWSE[kind] || {})) qp.set(k, v);
-    return `${SITE_URL}/browse.html?${qp}`;
+    return tag(`${SITE_URL}/browse.html?${qp}`, content);
   }
 
   // Who did what, most recently rated first (ordered by the caller). The
@@ -555,14 +595,14 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
           // least looked clickable.
           const bits = f.byType.map(t => {
             const [one, many] = TYPE_WORDS_INLINE[t.kind] || ['item', 'items'];
-            return `<a href="${escapeHtml(browseUrl(f.username, { kind: t.kind }))}"
+            return `<a href="${escapeHtml(browseUrl(f.username, { kind: t.kind, content: 'activity-type' }))}"
                        style="color:#C8832A;text-decoration:underline;font-weight:bold;">${plural(t.total, one, many)}</a>`;
           }).join('<span style="color:#1C1710;">, </span>');
           // Each genre opens Browse already filtered to that friend AND
           // that genre. Genres are free text on the item, so they are
           // escaped for the attribute and encoded for the query separately.
           const genreLinks = (f.genres || []).map(g =>
-            `<a href="${escapeHtml(browseUrl(f.username, { genre: g }))}"
+            `<a href="${escapeHtml(browseUrl(f.username, { genre: g, content: 'activity-genre' }))}"
                 style="color:#8A7B63;text-decoration:none;border-bottom:1px dotted #D9CEBC;">${escapeHtml(g)}</a>`
           ).join('<span style="color:#C4B79E;"> · </span>');
           // Name and counts share one strong line: what a friend watched or
@@ -571,7 +611,7 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
           // "3 games" sat grey beside the name. Genres are a way in, not the
           // headline, so they sit smaller and quieter underneath.
           return `<p style="margin:0 0 4px;font-size:15px;color:#1C1710;line-height:1.5;">
-                    <a href="${escapeHtml(browseUrl(f.username))}"
+                    <a href="${escapeHtml(browseUrl(f.username, { content: 'activity-all' }))}"
                        style="color:#1C1710;text-decoration:none;font-weight:bold;">${escapeHtml(f.displayName)}</a>
                     <span style="color:#1C1710;"> — </span>${bits}
                   </p>
@@ -616,12 +656,12 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
             }
           }
           return `<p style="margin:0 0 4px;font-size:15px;color:#1C1710;line-height:1.5;">
-                    <a href="${escapeHtml(`${SITE_URL}/profile.html?username=${encodeURIComponent(sg.username)}`)}"
+                    <a href="${escapeHtml(tag(`${SITE_URL}/profile.html?username=${encodeURIComponent(sg.username)}`, 'suggestion-name'))}"
                        style="color:#1C1710;text-decoration:none;font-weight:bold;">${escapeHtml(sg.displayName)}</a>
                     <span style="color:#8A7B63;"> — ${escapeHtml(why.join(' \u00b7 '))}</span>
                   </p>
                   <p style="margin:0 0 14px;font-size:11px;line-height:1.6;color:#A3957C;">
-                    <a href="${escapeHtml(`${SITE_URL}/profile.html?username=${encodeURIComponent(sg.username)}`)}" style="color:#C8832A;text-decoration:underline;">Add friend</a>
+                    <a href="${escapeHtml(tag(`${SITE_URL}/profile.html?username=${encodeURIComponent(sg.username)}`, 'suggestion-add'))}" style="color:#C8832A;text-decoration:underline;">Add friend</a>
                     ${dismiss ? `<span style="color:#C4B79E;"> \u00b7 </span><a href="${escapeHtml(dismiss)}" style="color:#A3957C;text-decoration:underline;">Not interested</a>` : ''}
                   </p>`;
        }).join('')}`
@@ -651,8 +691,9 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
     // home feed and already opens in 'friends' mode (see its feedMode
     // default), so the root lands a logged-in reader exactly where the
     // ratings and reviews this email is counting are.
-    ctaUrl: `${SITE_URL}/`,
-    footerNote: optOutFooter(username, 'weekly summary emails'),
+    ctaUrl: tag(`${SITE_URL}/`, 'cta'),
+    ctaUrlDisplay: `${SITE_URL}/`,
+    footerNote: optOutFooter(username, 'weekly summary emails', tag),
   });
 
   // Subject mirrors the body's wording, minus the markup — the same
