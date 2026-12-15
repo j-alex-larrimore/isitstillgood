@@ -48,7 +48,11 @@ consent-gated on `mayTrack` — it simply never initialises. Create a pixel
 in Events Manager and put the ID in that constant.
 
 Without it there is no measurement on Meta's side, no retargeting pool,
-and no optimisation.
+and no optimisation. Step-by-step: "Part 1" under "Running it" below.
+
+Note that there is a fourth prerequisite which is not a code blocker but is
+an absolute one: **the site needs a Facebook Page**. Ads are published in a
+Page's name and a personal profile cannot run them. See "Part 0".
 
 ### 2. Mid-funnel signal — built 2026-12-15
 
@@ -211,22 +215,172 @@ Everything else is secondary:
 - Lookalikes are not available yet in any useful form — they want roughly
   100 source conversions and there are 8 accounts.
 
-## Running it
+## Running it, step by step
 
-1. **Events Manager** → create a pixel (dataset) for the site. Copy the ID
-   into `META_PIXEL_ID` in `analytics.js`, upload, and confirm `PageView`
-   arrives in Events Manager's Test Events.
-2. **Ads Manager** → new campaign → objective **Traffic**. Not Leads, not
-   Sales; see blocker 2.
-3. Ad set: optimise for **landing page views**, not link clicks — link
-   clicks bill for people who bounce before the page renders, which is
-   most of what the Reddit run bought.
-4. Set the location radius tight. Set the daily budget low enough that a
-   week of it is affordable twice, because the first week buys information,
-   not users.
-5. One ad per creative, each with its own `utm_content`. Run fb01 and fb02
-   first: the strongest angle against the plain control.
-6. Record what went live in this file.
+Written for a first run, by somebody who has not used Ads Manager before.
+Meta renames and moves its controls constantly — the labels below were
+current in December 2026, and where one has moved the reasoning around it
+still holds. Steps marked **(!)** are either irreversible or quietly
+expensive.
+
+### Part 0 — the accounts
+
+Not about advertising at all, and the part every tutorial skips.
+
+1. **You need a Facebook Page for the site.** This is not optional and there
+   is no way around it: ads are published in a Page's name, and a personal
+   profile cannot run them. If isitstillgood.com has no Page yet, that is
+   genuinely step one — it needs only a name, an image and the URL.
+2. **Create a business portfolio** at `business.facebook.com`. It is the
+   container that owns the Page, the ad account and the dataset.
+3. **Add the Page to the portfolio, then create the ad account inside it.**
+   Order matters; an ad account created outside the portfolio is awkward to
+   move in afterwards.
+4. **(!) Currency and time zone are permanent.** They cannot be changed once
+   the ad account exists — fixing them means abandoning the account and
+   starting again. Set USD and your real local time zone. Note the offset
+   while you are there: Meta cuts reporting days on the ad account's time
+   zone and `VisitLog` runs in UTC, so the two will never align exactly.
+   That is expected, not a bug to chase.
+5. **Add a payment method.**
+6. **(!) Set an account spending limit.** This is the only hard ceiling in
+   the system. A daily budget is an average, not a cap — Meta may spend up
+   to about 25% over on any single day and balance it across the week — so
+   the account spending limit is what actually stops delivery. Set it to
+   the total you are willing to lose.
+
+### Part 1 — the dataset (what used to be called the pixel)
+
+1. Events Manager → **Connect data** → **Web** → **Create new dataset** →
+   name it (`isitstillgood.com`) → **Create**.
+2. **(!) Meta will now offer to install the base code and ask you to paste a
+   snippet into `<head>`. Skip it.** `analytics.js` already loads
+   `fbevents.js` and calls `fbq('init', …)` and `fbq('track', 'PageView')`
+   itself (lines 218–227). Pasting Meta's snippet as well means two pixels
+   firing PageView on every single view, which doubles every number you
+   will then try to read. Choose the manual or "I'll do this later" path.
+3. **Datasets → Settings → Dataset ID.** That number is the old Pixel ID.
+4. Put it in `analytics.js:25` — `var META_PIXEL_ID = '1234…';`
+5. **Bump the cache-bust string** in all twelve HTML files
+   (`analytics.js?v=20261215a` → a new value) and upload everything.
+   Skipping this leaves returning visitors on the pixel-less copy.
+
+### Verify before building a single ad
+
+Events Manager → your dataset → **Test Events**, paste
+`https://www.isitstillgood.com/` into the test-browser field and open it.
+
+- **`PageView` should appear within a few seconds.** From the US it fires
+  with no interaction: `analytics.js` only shows the consent banner in
+  countries that require one and starts immediately everywhere else (line
+  629). From the EU or UK you have to accept the banner first.
+- Then **scroll the feed and leave a card on screen for two seconds**.
+  **`FeedEngaged`** should appear. Do this signed out — it is deliberately
+  suppressed while signed in.
+- Nothing at all? Three causes, in order of likelihood: the cache-bust
+  string was not bumped, the ID has a typo or a stray quote, or consent was
+  declined.
+
+Meta's **Pixel Helper** browser extension is a useful second opinion if
+Test Events is ambiguous.
+
+Do not skip this part. Events only exist from the moment they start firing;
+there is no backfill, so a week of spend against a broken pixel is a week
+that cannot be recovered.
+
+### Part 2 — the campaign
+
+Ads Manager → the green **Create** button.
+
+1. **Objective: Traffic.** Not Leads, not Sales — see blocker 2 above.
+2. Name it `fb-friends-feed`, the same value as `utm_campaign`, so Meta's
+   reporting and `VisitLog` can be laid side by side.
+3. **Special ad categories: none.** You still have to answer the question.
+   The categories are credit, employment, housing, and social issues or
+   elections; declaring one you do not need strips out most targeting.
+4. **A/B test: off. Advantage campaign budget: off.** With one ad set the
+   latter changes nothing, and you want the budget somewhere you can see it.
+
+### Part 3 — the ad set
+
+This is the part that decides whether the campaign works.
+
+1. **Conversion location: Website.**
+2. **(!) Performance goal: "Maximise number of landing page views."** Not
+   link clicks. A link click bills when a thumb leaves the ad; a landing
+   page view bills when the page actually renders. The Reddit run bought
+   1,611 clicks at 1.00 pages per session — this setting is what stops you
+   buying that again.
+3. **Dataset:** select the one from Part 1.
+4. **Budget: daily, and small.** Pick a number you can afford for two weeks
+   rather than one. The account spending limit from Part 0 is the real cap.
+5. **Location: tight.** A single metro, or a radius around where your
+   existing users actually are — not national US. Also change the dropdown
+   from the default "People living in or recently in this location" to
+   **"People living in this location"**, which excludes travellers.
+6. **(!) Turn off Advantage+ audience.** It is on by default. With no pixel
+   history it widens to whatever is cheapest, which is precisely how 86% of
+   the last run ended up in Australia and Canada. The control is usually a
+   link reading "Switch to original audience options" or similar; Meta
+   renames and buries it regularly, so expect to hunt for it.
+7. Age 25–45, plus the interests listed under Targeting.
+8. **Placements: Manual.** Facebook Feed and Instagram Feed. **Turn off
+   Audience Network** — third-party apps, where accidental taps come from.
+   Automatic placements are cheaper per click and worse per visitor.
+
+### Part 4 — the ads
+
+One ad per creative, each with its own `utm_content`.
+
+1. Pick the Page. Format: **Single image**.
+2. Upload the 4:5 (1080×1350) image.
+3. Paste the primary text, headline and description from the creative set.
+4. **Website URL:** the whole tagged URL, with the creative's own
+   `utm_content=fb01`. There is a separate "URL parameters" field — ignore
+   it and put everything in the URL, so what you see is what ships.
+5. Call to action: **Learn more**.
+6. Check the mobile preview. That is where effectively all of it is seen.
+7. **Publish.** Review usually takes an hour or two but can take a day.
+   Check back for approval; rejections are normally the image or the text,
+   and Meta says which.
+
+**Start with fb01 and fb02 only** — two ads in one ad set. Five ads split a
+small budget five ways and none of them gathers enough data to mean
+anything.
+
+### Part 5 — once it is live
+
+**(!) Do not touch it for the first three or four days.** Editing an ad
+set's budget, audience or creative restarts Meta's learning phase and
+discards what it has learned. The urge to adjust something on day one is
+the most expensive instinct in this entire process.
+
+Day 1, confirm only that money is moving and traffic is arriving:
+
+    node scripts/visit-report.js --days 1
+
+If Meta reports clicks and `VisitLog` has no `source=facebook` rows at all,
+stop and fix that before spending more — it means the tagged URL is wrong
+or the upload did not include `analytics.js`.
+
+Days 4–7: read it properly, per "Reading the results" below.
+
+### Part 6 — the upgrade, later
+
+Once `FeedEngaged` is clearing roughly 50 a week, go to Events Manager →
+**Custom conversions**, create one from the `FeedEngaged` custom event, and
+switch the ad set to optimise for it.
+
+Two things to know first:
+
+- **The event must already have been received**, or it will not appear in
+  the dropdown at all. Another reason to verify in Test Events now rather
+  than later.
+- **A custom conversion counts only events from the moment it is created.**
+  It does not backfill, so creating it early costs nothing and creating it
+  late throws away the history.
+
+Record what actually went live — ad names, budgets, dates — in this file.
 
 ## Reading the results
 
