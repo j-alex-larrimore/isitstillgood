@@ -26,7 +26,7 @@
 
 require('dotenv').config();
 const prisma = require('../src/lib/prisma');
-const { slugify, uniqueSlug, connectPersons, normalizeBookGenres, findDuplicate } = require('../src/lib/mediaHelpers');
+const { slugify, uniqueSlug, connectPersons, normalizeBookGenres, findDuplicate, normalizeTitleForSearch } = require('../src/lib/mediaHelpers');
 const { getNytBestsellerList, searchGoogleBooksByIsbn } = require('../src/services/mediaLookup');
 
 // A curated subset of NYT's bestseller lists (see
@@ -112,6 +112,7 @@ async function main() {
         data: {
           mediaType: 'BOOK',
           title: detail.title,
+          normalizedTitle: normalizeTitleForSearch(detail.title),
           slug,
           releaseYear: detail.releaseYear,
           verified: true,

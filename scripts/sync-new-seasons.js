@@ -17,7 +17,7 @@
 // pipeline (sync-new-releases.js, sync-new-tv.js).
 require('dotenv').config();
 const prisma = require('../src/lib/prisma');
-const { slugify, uniqueSlug, connectCast } = require('../src/lib/mediaHelpers');
+const { slugify, uniqueSlug, connectCast, normalizeTitleForSearch } = require('../src/lib/mediaHelpers');
 const { getTvSeasonNumbers, getTvSeasonCast } = require('../src/services/mediaLookup');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -65,6 +65,7 @@ async function main() {
               data: {
                 mediaType: 'TV_SHOW',
                 title: `${show.title} — Season ${n}`,
+                normalizedTitle: normalizeTitleForSearch(`${show.title} — Season ${n}`),
                 slug: seasonSlug,
                 releaseYear: season.releaseYear ? parseInt(season.releaseYear) : null,
                 verified: true,

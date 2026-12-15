@@ -22,7 +22,7 @@
 
 require('dotenv').config();
 const prisma = require('../src/lib/prisma');
-const { slugify, uniqueSlug, connectPersons, connectCast, normalizeGenres, findDuplicate, settingGenresFor } = require('../src/lib/mediaHelpers');
+const { slugify, uniqueSlug, connectPersons, connectCast, normalizeGenres, findDuplicate, settingGenresFor, normalizeTitleForSearch } = require('../src/lib/mediaHelpers');
 const { discoverNewTvShows, getTmdbDetail, getTvSeasonCast, getTvKeywords } = require('../src/services/mediaLookup');
 
 // with_networks IDs — empirically verified against real TMDB output (see
@@ -86,6 +86,7 @@ async function main() {
         data: {
           mediaType: 'TV_SHOW',
           title: detail.title,
+          normalizedTitle: normalizeTitleForSearch(detail.title),
           slug,
           releaseYear,
           verified: true,
@@ -114,6 +115,7 @@ async function main() {
           data: {
             mediaType: 'TV_SHOW',
             title: `${detail.title} — Season ${n}`,
+            normalizedTitle: normalizeTitleForSearch(`${detail.title} — Season ${n}`),
             slug: seasonSlug,
             releaseYear: season.releaseYear ? parseInt(season.releaseYear) : null,
             verified: true,

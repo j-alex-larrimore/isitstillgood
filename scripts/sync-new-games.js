@@ -57,7 +57,7 @@
 // reasonably-played games.
 require('dotenv').config();
 const prisma = require('../src/lib/prisma');
-const { slugify, uniqueSlug, normalizeGameGenres, findDuplicate } = require('../src/lib/mediaHelpers');
+const { slugify, uniqueSlug, normalizeGameGenres, findDuplicate, normalizeTitleForSearch } = require('../src/lib/mediaHelpers');
 const { discoverNewGames } = require('../src/services/mediaLookup');
 
 /* 5, not the old 10. The floor decides which games exist on this site at
@@ -136,6 +136,7 @@ async function importCandidates(candidates, dryRun, results) {
         data: {
           mediaType: 'VIDEO_GAME',
           title: g.title,
+          normalizedTitle: normalizeTitleForSearch(g.title),
           slug,
           releaseYear: g.releaseYear,
           verified: true,

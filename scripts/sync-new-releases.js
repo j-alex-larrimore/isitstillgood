@@ -22,7 +22,7 @@
 
 require('dotenv').config();
 const prisma = require('../src/lib/prisma');
-const { slugify, uniqueSlug, connectPersons, connectCast, normalizeGenres, findDuplicate, settingGenresFor } = require('../src/lib/mediaHelpers');
+const { slugify, uniqueSlug, connectPersons, connectCast, normalizeGenres, findDuplicate, settingGenresFor, normalizeTitleForSearch } = require('../src/lib/mediaHelpers');
 const { discoverNewMovies, getTmdbDetail, getMovieKeywords } = require('../src/services/mediaLookup');
 
 const STUDIO_NAMES = [
@@ -115,6 +115,7 @@ async function main() {
         data: {
           mediaType: 'MOVIE',
           title: detail.title,
+          normalizedTitle: normalizeTitleForSearch(detail.title),
           slug,
           releaseYear,
           verified: true, // auto-publish — see file header comment
