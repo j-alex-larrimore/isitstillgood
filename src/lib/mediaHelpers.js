@@ -517,9 +517,34 @@ function settingGenresFor(keywords, vocab = SETTING_GENRE_VOCAB) {
 // how it's actually punctuated. Kept as its own stored/indexed column
 // (MediaItem.normalizedTitle) rather than computed at query time, since an
 // unindexed per-row string transform across the whole catalog doesn't scale.
+// "&" becomes the word "and" rather than being stripped with the rest of the
+// punctuation, because the two spellings are the same word and people type
+// whichever one they remember. Stripping it partitioned the catalogue:
+// "Pride & Prejudice" stored as "pride prejudice" while a search for
+// "Pride and Prejudice" asked for "pride and prejudice", so the 2005 film was
+// genuinely unfindable by its own name spelled the common way — and the same
+// went for "Law and Order", "Tom and Jerry" and 1,154 other titles holding an
+// "&". Mapping both spellings onto "and" makes them converge from either
+// direction. Spaces go around it so "R&B" normalizes to "r and b" and not to
+// "randb", which would match nothing a person would type.
+//
+// A query that drops the connector entirely ("Pride Prejudice", "Law Order")
+// no longer matches via this column, since "pride and prejudice" does not
+// contain "pride prejudice". That case is covered by the multi-word
+// wordFallbacks in termClause (src/routes/media.js), which only require each
+// word to appear somewhere in the raw title — verified still returning both
+// spellings after this change.
+//
+// Changing this changes what the stored MediaItem.normalizedTitle column
+// should hold, and several exact-match lookups compare a freshly computed
+// value against that stored one (the Letterboxd/Goodreads CSV import in
+// src/routes/imports.js, scripts/resolve-pending-imports.js). A stale row
+// fails those silently, so any edit here needs
+// scripts/backfill-normalized-title-ampersand.js re-run over the affected rows.
 function normalizeTitleForSearch(title) {
   return (title || '')
     .toLowerCase()
+    .replace(/&/g, ' and ')           // "&" is the word "and", not punctuation
     .replace(/[^\p{L}\p{N}\s]/gu, '') // strip punctuation, keep letters/digits/spaces (unicode-aware)
     .replace(/\s+/g, ' ')
     .trim();
