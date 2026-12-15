@@ -1,5 +1,10 @@
 # Reddit ad destinations
 
+> Reddit only. The Facebook/Meta campaign — creative set, targeting and
+> runbook — is in `facebook-ads.md`. Paid acquisition moved there in
+> Dec 2026: this campaign bought 1,599 ad sessions and produced one
+> signup, and the post-mortem is summarised in that file.
+
 Where each creative points and what it tags itself as. Kept here because
 nothing else in the repo knows the ad numbering — the creatives live
 outside it, in `Documents/isitstillgood-ads/drop-1/`, and a session that
