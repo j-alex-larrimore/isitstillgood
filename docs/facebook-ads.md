@@ -70,14 +70,31 @@ needs to leave the learning phase. Fixed:
 - A new event, **`FeedEngaged`**, is the only one this campaign's landing
   page can produce — the others all live on `vs.html` or a card, and
   Facebook traffic goes to the feed. It fires when a real feed card has
-  been fully on screen for two seconds **and** the visitor has actually
-  scrolled, or when a review link is clicked.
+  filled enough of the screen for two seconds **and** the visitor has
+  actually scrolled, or when a review link is clicked.
 
   Both conditions are deliberate. Measured during the build: the second
   feed card was below the fold at first paint on a 768px viewport but
   fully visible once the layout settled, so dwell alone degraded to "left
   the tab open", which an idle background tab satisfies. The scroll
   requirement is what makes it mean a person.
+
+  **"Enough of the screen" is not "the whole card", and that distinction
+  was a live bug.** The first version required 99% of the card to be
+  visible, which was fine against the short stub reviews it was built
+  with. Against real data it is not: measured on the live site, feed cards
+  are 697px tall in a 768px desktop viewport, and **1083px and 1089px on a
+  375x812 phone** — taller than the screen, so a 99% ratio is unreachable
+  and the event could never have fired for mobile visitors at all.
+  Verified directly on the live page: the old rule was never satisfied
+  there, the corrected one fires in about 3 seconds. Since Facebook
+  traffic is overwhelmingly mobile, this would have produced a silent
+  zero. The rule is now "90% of a short card, or half the viewport for a
+  tall one".
+
+  The general lesson is the one `CLAUDE.md` already states under
+  "Checking a frontend change": test at phone width with real data. Stub
+  content is short and tidy and will not show you this.
 
   It does not fire while signed in. The pixel fires for every visitor, and
   on a site where one account writes 83% of the reviews the owner's own
