@@ -485,7 +485,41 @@ async function sendFriendAcceptedEmail({ to, displayName, username, friendDispla
 //
 // The script never calls this with both totals 0 — see its comment on why a
 // "nothing happened" email is worse than no email.
-async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalReviews, totalRatings, byType, friendCount, friends = [], suggestions = [], subjectPrefix = '' }) {
+// How to name the stretch an email is reporting on. The digest used to say
+// "last week" unconditionally, which is only true when the cron was punctual
+// and the previous one was too. The window actually runs from the reader's
+// own lastDigestSentAt to the moment of sending (see send-weekly-digest.js),
+// so it stretches by however late each run fires — and after a deliberate
+// reach-back it can be much longer: the 2026-12-19 send covers from Dec 4,
+// 15 days, to recover activity the midnight-anchored window missed.
+//
+// Calling that "last week" overstates the site's pace to the exact people
+// being persuaded it is active, and makes the following normal week look
+// like a collapse that never happened. So past a week-ish window, name the
+// date instead and let the number speak for the span it really covers.
+//
+// Nine days, not seven: this repo's scheduler has been measured 8–22h late,
+// so an ordinary week's window is routinely 7–8 days and naming a date for
+// those would be pedantic. Anything past nine is no longer a week by any
+// reading.
+const WEEKISH_MS = 9 * 24 * 60 * 60 * 1000;
+
+// Two forms because the phrase both opens a sentence and trails one: the
+// body leads with it ("Last week your friends added…") while the subject
+// ends on it ("…added 3 reviews last week"). UTC on purpose — the window
+// boundaries are UTC, and formatting in the server's local zone would print
+// a date a day off from the one the window actually starts on.
+function windowPhrase(since, until) {
+  if (!since || !until || (until - since) <= WEEKISH_MS) {
+    return { leading: 'Last week', trailing: 'last week' };
+  }
+  const date = since.toLocaleDateString('en-US', {
+    month: 'long', day: 'numeric', timeZone: 'UTC',
+  });
+  return { leading: `Since ${date}`, trailing: `since ${date}` };
+}
+
+async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalReviews, totalRatings, byType, friendCount, friends = [], suggestions = [], subjectPrefix = '', since = null, until = null }) {
   // Six kinds, not four media types: a whole TV show and one season of it
   // are different news, and so are a book and a whole series. See
   // reviewKind in scripts/send-weekly-digest.js, and the Review.seasonNumber
@@ -667,6 +701,10 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
        }).join('')}`
     : '';
 
+  // Derived per reader, not per run: lastDigestSentAt is a per-reader
+  // high-water mark, so two people can genuinely be owed different spans.
+  const period = windowPhrase(since, until);
+
   // "friends" is the whole premise of the digest, so say how many are
   // behind the number — the same total reads very differently depending on
   // whether it came from 2 people or 30.
@@ -675,7 +713,7 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
       Hi <strong>${escapeHtml(displayName)}</strong> —
     </p>
     <p style="margin:0 0 16px;font-size:14px;color:#3D3526;line-height:1.6;">
-      Last week your friends added ${headline}${friendCount
+      ${period.leading} your friends added ${headline}${friendCount
         ? ` from ${plural(friendCount, 'friend', 'friends')}`
         : ''}.
     </p>
@@ -684,7 +722,7 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
     ${suggestionsHtml}`;
 
   const html = buildEmailHtml({
-    title: 'Your friends last week — Is It (Still) Good',
+    title: `Your friends ${period.trailing} — Is It (Still) Good`,
     bodyHtml,
     ctaLabel: 'Open your feed',
     // The site root, not a /feed.html — there isn't one. index.html IS the
@@ -707,7 +745,7 @@ async function sendWeeklyDigestEmail({ to, displayName, username, userId, totalR
     // subjectPrefix exists for a resend that must not be mistaken for the
     // email it corrects. Two digests five hours apart whose subjects differ
     // only by a number read as a duplicate and get ignored.
-    subject: `${subjectPrefix}Your friends added ${subjParts.join(' and ')} last week`,
+    subject: `${subjectPrefix}Your friends added ${subjParts.join(' and ')} ${period.trailing}`,
     html,
   });
 }

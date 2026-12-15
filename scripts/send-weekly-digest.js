@@ -513,6 +513,12 @@ async function main() {
         userId: user.id,
         suggestions,
         subjectPrefix,
+        // The span this reader is actually being told about, so the
+        // email can name it rather than always claiming a week — a
+        // reach-back window is far longer than one. See windowPhrase
+        // in src/services/email.js.
+        since: userSince,
+        until,
       });
       // Only now, and only for this reader: the mark means "an email
       // covering up to here was really delivered". Writing it before the
