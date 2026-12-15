@@ -31,11 +31,42 @@ wrong thing. The draw is these five, roughly in order:
 5. **Shareable cards** summarising a user's ratings — the stat work made
    into something a person wants to post.
 
-The cards are the hook in practice. The Reddit ads lead with them (the
-"Damon vs Affleck" comparison card is the one that catches the eye), so the
-thing bringing people to the site is a personalised stat card — which means
-the landing page needs to deliver on cards and stats, not on friends or on
-whether a film holds up.
+**The landing page leads on friend activity, not on cards** (changed
+2026-12-15). This file said the opposite until then — that cards are the
+hook and the homepage must deliver on cards and stats "not on friends" —
+on the reasoning that the Reddit ads led with a card, so a card is what
+brought people in.
+
+That reasoning outran its evidence. The Oct 2026 Reddit run produced 1,599
+ad sessions and one signup. Cards were not the untested part of it: every
+single card view in the whole campaign came from a logged-out visitor
+(`vs-card-view` and `vs-card-guest` are identical, 24 events over 17
+sessions), the save wall was removed from vs.html and browse.html on 19 Oct
+so guests saw finished cards freely, and ten people went on to open the
+signup panel. None finished. Showing a card before asking for an account is
+a thing that was tried, not a thing still to try.
+
+So cards are one selling point among five, not the premise. The premise is
+item 2 above: a feed where you watch what people you actually know are
+rating. Paid acquisition is moving to Facebook on that message, because the
+pitch is native there and was fighting the context on Reddit, where nobody
+is reading people they know.
+
+What this means in practice:
+
+- `index.html`'s logged-out hero leads on friend activity and the feed sits
+  directly beneath it. The sample cards are still there and still real —
+  they moved below the feed, they were not removed.
+- Do not write hero copy claiming the visitor already has friends here. An
+  earlier version said "what your friends love" and was rightly pulled: a
+  visitor of thirty seconds has none. The wording has to be an invitation
+  ("the people you add") rather than a claim. Both the markup and
+  `showLoggedOutHero()` carry this copy and must be edited together — they
+  have drifted before.
+- The card-led arrangement is preserved verbatim as `index-cards.html` in
+  the frontend folder, marked `noindex`. Restore it if card-led ads ever
+  earn it. That thesis is not disproven, but on the evidence above it is
+  not supported either.
 
 ## Stack
 
