@@ -50,31 +50,50 @@ in Events Manager and put the ID in that constant.
 Without it there is no measurement on Meta's side, no retargeting pool,
 and no optimisation.
 
-### 2. Meta receives no mid-funnel signal
+### 2. Mid-funnel signal — built 2026-12-15
 
-`analytics.js:519` forwards step events to `reddit()` only:
+Previously a hard blocker: `step()` forwarded intent events to `reddit()`
+only, so Meta would have seen `PageView` and then nothing until a signup,
+about one session in 800 — far under the ~50 conversions a week an ad set
+needs to leave the learning phase. Fixed:
 
-    reddit('Custom', { customEventName: evt });
+- `analytics.js` gained `metaCustom()`, which uses `fbq('trackCustom', …)`.
+  Not `fbq('track', …)` — that is for Meta's own standard event names, and
+  an invented name passed there lands in Events Manager as an unrecognised
+  standard event that a custom conversion cannot cleanly point at.
+- `step()` now forwards to both pixels. Every event in `STEP_EVENTS`
+  reaches Meta as a custom event under the same name Reddit gets.
+- A new event, **`FeedEngaged`**, is the only one this campaign's landing
+  page can produce — the others all live on `vs.html` or a card, and
+  Facebook traffic goes to the feed. It fires when a real feed card has
+  been fully on screen for two seconds **and** the visitor has actually
+  scrolled, or when a review link is clicked.
 
-So even with a pixel ID, Meta would get `PageView` plus events that fire
-about once per 800 sessions (`CompleteRegistration`, `Lead`,
-`SubmitApplication`). That is far too sparse to train on — an ad set needs
-roughly 50 conversions a week to leave the learning phase.
+  Both conditions are deliberate. Measured during the build: the second
+  feed card was below the fold at first paint on a 768px viewport but
+  fully visible once the layout settled, so dwell alone degraded to "left
+  the tab open", which an idle background tab satisfies. The scroll
+  requirement is what makes it mean a person.
 
-Consequence, and it is not optional: **you cannot run the Leads or Sales
-objective.** Use Traffic, and treat the pixel as measurement and
-audience-building rather than as an optimisation target.
+  It does not fire while signed in. The pixel fires for every visitor, and
+  on a site where one account writes 83% of the reviews the owner's own
+  browsing would otherwise be much of the signal.
 
-To change that later, add a Meta custom-event forward alongside the Reddit
-one. Note `meta()` uses `fbq('track', …)`, which is for *standard* events;
-custom names need `fbq('trackCustom', …)`, so this needs its own helper
-rather than reusing `meta()`.
+**Objective guidance.** Still start on **Traffic**: the pixel is cold, has
+no history, and `FeedEngaged` has never run in production, so nobody knows
+its real rate yet. Once a week or two of data shows it clearing roughly 50
+a week, create a custom conversion on `FeedEngaged` in Events Manager and
+move to an objective that optimises toward it. That is the upgrade path;
+do not start there.
 
-Even then, the only intent event the landing page fires is `join-open`,
-which ran at 0.5% of sessions on Reddit — still too rare. The event worth
-adding is a shallow one: *did they engage with the feed at all* (scrolled
-it, opened a review). That would fire for a large share of sessions, is a
-genuine quality signal, and is trainable.
+`CompleteRegistration`, `Lead` and `SubmitApplication` already reached Meta
+before this change and still do. They remain far too rare to optimise on.
+
+**Cache.** Every page loads `analytics.js?v=…`, bumped to `20261215a`.
+Changing `analytics.js` without bumping that string leaves returning
+visitors on the cached copy — caught live during this build, where the
+browser served a stale 30,039-byte file and the Meta forward silently did
+nothing. Bump it in all twelve HTML files whenever `analytics.js` changes.
 
 ### 3. The landing page must match the ad
 
@@ -236,6 +255,11 @@ What to look for, in order:
   first evidence the message is landing.
 - **Join-opens.** Rare enough to be directional only.
 
-Pages per session is the honest early signal. Signups will be too few to
-judge a creative by for some time, and waiting for them is how the last
-campaign ran three weeks without a usable read.
+- **`step:feed-engaged` rows.** The best of these, and new as of
+  2026-12-15: it means somebody scrolled and actually read a stranger's
+  rating. Count them against sessions. It is the closest first-party
+  measure of whether the feed — the thing the ad sells — held anyone.
+
+Feed engagement and pages per session are the honest early signals.
+Signups will be too few to judge a creative by for some time, and waiting
+for them is how the last campaign ran three weeks without a usable read.
